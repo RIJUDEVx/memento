@@ -532,7 +532,14 @@ describe("parser hardening", () => {
 
   test("reports unrecognized timelines and counts tombstones as entries", () => {
     const unknown = parseTimelinePayload({ data: { something: { instructions: "nope" } } });
-    expect(unknown).toEqual({ tweets: [], cursor: null, recognized: false, hasEntries: false });
+    expect(unknown).toEqual({
+      tweets: [],
+      cursor: null,
+      recognized: false,
+      hasEntries: false,
+      unparsedTweetIds: [],
+      unparsedEntries: 0,
+    });
 
     const tomb = parseTimelinePayload(
       pageWith([
@@ -550,5 +557,73 @@ describe("parser hardening", () => {
       ]),
     );
     expect(tomb).toMatchObject({ tweets: [], cursor: "c2", recognized: true, hasEntries: true });
+  });
+});
+
+describe("unparsed entries and quote-only posts", () => {
+  test("reports unparseable tweet entries without counting tombstones", () => {
+    const payload = {
+      data: {
+        bookmark_timeline_v2: {
+          timeline: {
+            instructions: [
+              {
+                __typename: "TimelineAddEntries",
+                entries: [
+                  {
+                    entry_id: "tweet-777",
+                    content: {
+                      __typename: "TimelineTimelineItem",
+                      itemContent: {
+                        __typename: "TimelineTweet",
+                        tweet_results: {
+                          result: { __typename: "Tweet", rest_id: "777", futureSchema: true },
+                        },
+                      },
+                    },
+                  },
+                  {
+                    entry_id: "tweet-anon",
+                    content: {
+                      __typename: "TimelineTimelineItem",
+                      itemContent: { __typename: "TimelineTweet" },
+                    },
+                  },
+                  {
+                    entry_id: "tweet-778",
+                    content: {
+                      __typename: "TimelineTimelineItem",
+                      itemContent: {
+                        tweet_results: { result: { __typename: "TweetTombstone", rest_id: "778" } },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    };
+    const page = parseTimelinePayload(payload);
+    expect(page.tweets).toEqual([]);
+    expect(page.recognized).toBe(true);
+    expect(page.hasEntries).toBe(true);
+    expect(page.unparsedTweetIds).toEqual(["777"]);
+    expect(page.unparsedEntries).toBe(1);
+  });
+
+  test("keeps a quote-only post whose quoted post became a tombstone", () => {
+    const post = parseTweetResult(
+      tweet({
+        rest_id: "500",
+        details: { full_text: "", created_at_ms: 1_700_000_000_000 },
+        quoted_tweet_results: { result: { __typename: "TweetTombstone" } },
+      }),
+    );
+    expect(post).not.toBeNull();
+    expect(post?.id).toBe("500");
+    expect(post?.text).toBe("");
+    expect(post?.quoted).toBeNull();
   });
 });

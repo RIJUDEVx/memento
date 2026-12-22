@@ -21,7 +21,7 @@ let meta: SyncMeta = structuredClone(demoMeta);
 const backend: ArchiveBackend = {
   allPosts: async () => posts,
   merge: async () => [],
-  markRemoved: async () => [],
+  markRemoved: async (_source, _seenIds, _now, _syncStartedAt) => [],
   toggleCategory: async (postId, categoryId, assigned) => {
     const index = posts.findIndex((post) => post.id === postId);
     if (index < 0) throw new Error("That post is no longer in the archive");

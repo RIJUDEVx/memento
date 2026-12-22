@@ -39,7 +39,8 @@ export default defineContentScript({
     const backend: ArchiveBackend = {
       allPosts: archiveAll,
       merge: (source, tweets, now) => archiveMerge(source, tweets, now),
-      markRemoved: (source, seenIds, now) => archiveMarkRemoved(source, seenIds, now),
+      markRemoved: (source, seenIds, now, syncStartedAt) =>
+        archiveMarkRemoved(source, seenIds, now, syncStartedAt),
       toggleCategory: (postId, categoryId, assigned) =>
         archiveToggleCategory(postId, categoryId, assigned),
       upsertCategory: (category) => archiveUpsertCategory(category),

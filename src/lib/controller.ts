@@ -27,7 +27,12 @@ import {
 export interface ArchiveBackend {
   allPosts(): Promise<Post[]>;
   merge(source: SourceId, tweets: readonly PostContent[], now: number): Promise<Post[]>;
-  markRemoved(source: SourceId, seenIds: readonly string[], now: number): Promise<Post[]>;
+  markRemoved(
+    source: SourceId,
+    seenIds: readonly string[],
+    now: number,
+    syncStartedAt?: number,
+  ): Promise<Post[]>;
   toggleCategory(postId: string, categoryId: string, assigned: boolean): Promise<Post[]>;
   upsertCategory(category: Category): Promise<Category[]>;
   deleteCategory(id: string): Promise<Category[]>;
@@ -290,7 +295,7 @@ export function createController(options: ControllerOptions): ArchiveController 
             const seen = new Set(result.seenIds);
             const embedded = embeddedSeenIds[source];
             if (embedded) for (const id of embedded) seen.add(id);
-            const removed = await backend.markRemoved(source, [...seen], finishedAt);
+            const removed = await backend.markRemoved(source, [...seen], finishedAt, attemptAt);
             store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
             notifyPostsChanged();
             delete embeddedSeenIds[source];

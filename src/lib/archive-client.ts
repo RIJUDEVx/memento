@@ -43,9 +43,16 @@ export async function archiveMarkRemoved(
   source: SourceId,
   seenIds: readonly string[],
   now: number,
+  syncStartedAt?: number,
 ): Promise<Post[]> {
   return unwrapPosts(
-    await send({ type: "archive:mark-removed", source, seenIds: [...seenIds], now }),
+    await send({
+      type: "archive:mark-removed",
+      source,
+      seenIds: [...seenIds],
+      now,
+      ...(syncStartedAt !== undefined ? { syncStartedAt } : {}),
+    }),
   );
 }
 

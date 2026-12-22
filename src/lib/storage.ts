@@ -70,20 +70,12 @@ export function coerceSyncMeta(value: unknown): SyncMeta {
 }
 
 export async function loadCategories(): Promise<Category[]> {
-  try {
-    const result = await browser.storage.local.get(CATEGORIES_KEY);
-    return coerceCategories(result[CATEGORIES_KEY]);
-  } catch {
-    return [];
-  }
+  const result = await browser.storage.local.get(CATEGORIES_KEY);
+  return coerceCategories(result[CATEGORIES_KEY]);
 }
 
 export async function saveCategories(categories: readonly Category[]): Promise<void> {
-  try {
-    await browser.storage.local.set({ [CATEGORIES_KEY]: categories });
-  } catch {
-    // The in-memory store still has the change; persistence is best-effort.
-  }
+  await browser.storage.local.set({ [CATEGORIES_KEY]: categories });
 }
 
 export async function loadSyncMeta(): Promise<SyncMeta> {

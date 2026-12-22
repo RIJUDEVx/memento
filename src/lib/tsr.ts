@@ -292,10 +292,18 @@ class Reader {
         case "u": {
           if (src[this.pos] === "{") {
             const end = src.indexOf("}", this.pos);
-            out += String.fromCodePoint(Number.parseInt(src.slice(this.pos + 1, end), 16));
+            if (end < 0) {
+              out += "\uFFFD";
+              this.pos = src.length;
+              break;
+            }
+            const code = Number.parseInt(src.slice(this.pos + 1, end), 16);
+            const safe = Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? code : 0xfffd;
+            out += String.fromCodePoint(safe);
             this.pos = end + 1;
           } else {
-            out += String.fromCharCode(Number.parseInt(src.slice(this.pos, this.pos + 4), 16));
+            const code = Number.parseInt(src.slice(this.pos, this.pos + 4), 16);
+            out += String.fromCharCode(Number.isFinite(code) ? code : 0xfffd);
             this.pos += 4;
           }
           break;

@@ -188,4 +188,8 @@ export interface TimelinePage {
   recognized: boolean;
   /** True when the page contained timeline entries (including tombstones), not just cursors. */
   hasEntries: boolean;
+  /** Non-tombstone tweet entries that did not parse but exposed a rest id. */
+  unparsedTweetIds: string[];
+  /** Non-tombstone tweet entries that did not parse and exposed no usable id. */
+  unparsedEntries: number;
 }

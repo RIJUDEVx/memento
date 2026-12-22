@@ -355,6 +355,7 @@ function parseTweetContent(raw: unknown): PostContent | null {
     pick(tweet.core, "user_results", "userResults") ??
     read(tweet, "core", "user_results") ??
     read(tweet, "legacy", "user_results");
+  if (!isDict(userResults)) return null;
   const author = parseAuthor(userResults);
 
   const legacyMedia = read(legacy, "extended_entities", "media");
@@ -365,6 +366,15 @@ function parseTweetContent(raw: unknown): PostContent | null {
       : Array.isArray(tweet.media_entities)
         ? tweet.media_entities
         : [];
+  const quotedResult = pick(tweet, "quoted_tweet_results", "quoted_status_result");
+  const hasContentShape =
+    details.full_text !== undefined ||
+    legacy.full_text !== undefined ||
+    noteText !== null ||
+    rawMediaEntities.length > 0 ||
+    isDict(tweet.quoted_tweet_results) ||
+    isDict(tweet.quoted_status_result);
+  if (!hasContentShape) return null;
   const media = parseMedia(rawMediaEntities);
 
   const noteEntitySet = isDict(note) && isDict(note.entity_set) ? note.entity_set : {};
@@ -385,12 +395,10 @@ function parseTweetContent(raw: unknown): PostContent | null {
   ];
   const { text, links } = cleanTweetText(noteText ?? fullText, uniqueRawLinks, rawMediaEntities);
 
-  const quotedResult = pick(tweet, "quoted_tweet_results", "quoted_status_result");
   const quotedRaw = isDict(quotedResult)
     ? (quotedResult.result ?? quotedResult.tweet ?? quotedResult)
     : null;
   const quotedContent = quotedRaw ? parseTweetContent(quotedRaw) : null;
-  if (!text && media.length === 0 && !quotedContent) return null;
 
   const createdAt =
     firstValidTime(details.created_at_ms, legacy.created_at_ms) ??
@@ -443,17 +451,28 @@ export function parseTweetResult(result: unknown): PostContent | null {
   return parseTweetContent(result);
 }
 
-function parseTweetFromItemContent(itemContent: unknown): PostContent | null {
-  if (!isDict(itemContent)) return null;
-  const tweetResults = pick(itemContent, "tweet_results", "tweetResults");
-  if (isDict(tweetResults)) {
-    const nested = isDict(tweetResults.tweet_results)
-      ? tweetResults.tweet_results.result
-      : undefined;
-    const raw = tweetResults.result ?? nested ?? tweetResults;
-    return parseTweetContent(raw);
-  }
+function isTombstoneResult(value: unknown, depth = 0): boolean {
+  if (depth > 6 || !isDict(value)) return false;
+  const typename = asString(value.__typename);
+  if (typename === "TweetTombstone" || typename === "TweetUnavailable") return true;
+  if (isDict(value.tweet)) return isTombstoneResult(value.tweet, depth + 1);
+  if (isDict(value.result)) return isTombstoneResult(value.result, depth + 1);
+  return false;
+}
+
+function rawTweetId(value: unknown, depth = 0): string | null {
+  if (depth > 6 || !isDict(value)) return null;
+  const id = firstString(value.rest_id, value.id_str, value.id);
+  if (id) return id;
+  if (isDict(value.tweet)) return rawTweetId(value.tweet, depth + 1);
+  if (isDict(value.result)) return rawTweetId(value.result, depth + 1);
   return null;
+}
+
+function rawResultFromTweetResults(tweetResults: unknown): unknown {
+  if (!isDict(tweetResults)) return null;
+  const nested = isDict(tweetResults.tweet_results) ? tweetResults.tweet_results.result : undefined;
+  return tweetResults.result ?? nested ?? tweetResults;
 }
 
 interface EntryState {
@@ -461,12 +480,39 @@ interface EntryState {
   seen: Set<string>;
   cursor: string | null;
   hasEntries: boolean;
+  unparsedTweetIds: Set<string>;
+  unparsedEntries: number;
 }
 
-function addTweet(tweet: PostContent | null, state: EntryState): void {
-  if (!tweet || state.seen.has(tweet.id)) return;
+function addTweet(tweet: PostContent, state: EntryState): void {
+  if (state.seen.has(tweet.id)) return;
   state.seen.add(tweet.id);
   state.tweets.push(tweet);
+}
+
+function recordTweetRaw(raw: unknown, state: EntryState): void {
+  const tweet = parseTweetContent(raw);
+  if (tweet) {
+    addTweet(tweet, state);
+    return;
+  }
+  if (isTombstoneResult(raw)) return;
+  const id = rawTweetId(raw);
+  if (id) state.unparsedTweetIds.add(id);
+  else state.unparsedEntries += 1;
+}
+
+function recordItemContent(itemContent: unknown, state: EntryState): void {
+  if (!isDict(itemContent)) return;
+  const tweetResults = pick(itemContent, "tweet_results", "tweetResults");
+  if (isDict(tweetResults)) {
+    recordTweetRaw(rawResultFromTweetResults(tweetResults), state);
+    return;
+  }
+  const typename = firstString(itemContent.__typename, itemContent.__isTimelineTimelineItemContent);
+  if (typename === "TimelineTweet" || typename === "TimelineTweetWithVisibilityResults") {
+    state.unparsedEntries += 1;
+  }
 }
 
 function parseEntry(entry: unknown, state: EntryState): void {
@@ -484,8 +530,15 @@ function parseEntry(entry: unknown, state: EntryState): void {
     const items = Array.isArray(content.items) ? content.items : [];
     for (const item of items) {
       if (!isDict(item)) continue;
-      const itemContent = isDict(item.item) ? item.item.itemContent : item.itemContent;
-      addTweet(parseTweetFromItemContent(itemContent) ?? parseTweetContent(item), state);
+      if (isDict(item.item)) {
+        const itemContent = item.item.itemContent;
+        if (itemContent !== undefined) recordItemContent(itemContent, state);
+        else if (isDict(item.item.tweet_results)) {
+          recordTweetRaw(rawResultFromTweetResults(item.item.tweet_results), state);
+        }
+      } else if (item.itemContent !== undefined) {
+        recordItemContent(item.itemContent, state);
+      }
     }
     return;
   }
@@ -497,13 +550,12 @@ function parseEntry(entry: unknown, state: EntryState): void {
   ) {
     state.hasEntries = true;
   }
-  const direct = parseTweetFromItemContent(content.itemContent);
-  if (direct) {
-    addTweet(direct, state);
-    return;
-  }
-  if (isDict(content.tweet_results) || isDict(content.tweetResults)) {
-    addTweet(parseTweetFromItemContent(content), state);
+  if (content.itemContent !== undefined) {
+    recordItemContent(content.itemContent, state);
+  } else if (isDict(content.tweet_results) || isDict(content.tweetResults)) {
+    recordTweetRaw(rawResultFromTweetResults(content.tweet_results ?? content.tweetResults), state);
+  } else if (kind === "TimelineTimelineItem") {
+    state.unparsedEntries += 1;
   }
 }
 
@@ -543,8 +595,24 @@ export function timelineSource(payload: unknown): SourceId | null {
 
 export function parseTimelinePayload(payload: unknown): TimelinePage {
   const timeline = findTimeline(payload);
-  if (!timeline) return { tweets: [], cursor: null, recognized: false, hasEntries: false };
-  const state: EntryState = { tweets: [], seen: new Set(), cursor: null, hasEntries: false };
+  if (!timeline) {
+    return {
+      tweets: [],
+      cursor: null,
+      recognized: false,
+      hasEntries: false,
+      unparsedTweetIds: [],
+      unparsedEntries: 0,
+    };
+  }
+  const state: EntryState = {
+    tweets: [],
+    seen: new Set(),
+    cursor: null,
+    hasEntries: false,
+    unparsedTweetIds: new Set(),
+    unparsedEntries: 0,
+  };
   const instructions = Array.isArray(timeline.instructions) ? timeline.instructions : [];
   for (const instruction of instructions) {
     if (!isDict(instruction)) continue;
@@ -559,5 +627,7 @@ export function parseTimelinePayload(payload: unknown): TimelinePage {
     cursor: state.cursor,
     recognized: true,
     hasEntries: state.hasEntries,
+    unparsedTweetIds: [...state.unparsedTweetIds],
+    unparsedEntries: state.unparsedEntries,
   };
 }

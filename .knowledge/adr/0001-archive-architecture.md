@@ -99,6 +99,14 @@ without altering the architecture above:
 - **Identity and failure metadata.** An exception during a source sync records that
   source `complete: false` with `lastError`; cancellations do the same without an error.
   Embedded first-page ids count as seen for the source's first complete sync.
+- **Storage failures and partial data (second review pass).** Category storage
+  helpers reject instead of swallowing errors; the background queue turns them into
+  `ok: false`. Non-tombstone entries that fail to parse report their readable
+  `rest_id`s so they stay "seen", and anonymous unreadable entries make the run
+  incomplete. GraphQL field errors alongside a usable timeline still archive the page
+  but keep the run incomplete. `markRemoved` receives the sync start time and skips
+  posts whose source was seen at or after it, protecting overlapping tab syncs. The
+  seroval `Reader.string()` bounds-checks `\u{...}` escapes like `readJsString`.
 - **Content preservation and parsing.** A tombstoned quoted post keeps its archived
   copy; entity indices are converted from code points to UTF-16 before slicing; HTML
   entities are decoded once; only `http`/`https` URLs are kept; createdAt is bounded to

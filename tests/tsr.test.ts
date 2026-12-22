@@ -90,3 +90,11 @@ describe("reader hardening", () => {
     }
   });
 });
+
+test("reader tolerates invalid unicode escapes in a router script", () => {
+  const router = `$_TSR.router=($R=>$R[0]={matches:[{bookmarksQuery:{id:"goodId",name:"BookmarkTimeline",variables:{note:"\\u{110000} and \\u{zz} and \\u{12"}}}]})($R["tsr"]);`;
+  expect(() => inspectTsrScripts([router])).not.toThrow();
+  const inspection = inspectTsrScripts([router]);
+  expect(inspection.queries.bookmarks?.id).toBe("goodId");
+  expect(String(inspection.queries.bookmarks?.variables.note)).toContain("\uFFFD");
+});

@@ -9,7 +9,12 @@ const STORE = "posts";
 export interface ArchiveDb {
   all(): Promise<Post[]>;
   merge(source: SourceId, tweets: readonly PostContent[], now: number): Promise<Post[]>;
-  markRemoved(source: SourceId, seenIds: readonly string[], now: number): Promise<Post[]>;
+  markRemoved(
+    source: SourceId,
+    seenIds: readonly string[],
+    now: number,
+    syncStartedAt?: number,
+  ): Promise<Post[]>;
   toggleCategory(postId: string, categoryId: string, assigned: boolean, now: number): Promise<Post>;
 }
 
@@ -129,7 +134,7 @@ export function createArchiveDb(options: ArchiveDbOptions = {}): ArchiveDb {
       return merged;
     },
 
-    async markRemoved(source, seenIds, now) {
+    async markRemoved(source, seenIds, now, syncStartedAt) {
       const db = await open();
       const tx = db.transaction(STORE, "readwrite");
       const done = transactionDone(tx);
@@ -138,7 +143,13 @@ export function createArchiveDb(options: ArchiveDbOptions = {}): ArchiveDb {
         const request = store.getAll() as IDBRequest<Post[]>;
         request.onsuccess = () => {
           try {
-            const posts = markSourceRemoved(request.result, source, new Set(seenIds), now);
+            const posts = markSourceRemoved(
+              request.result,
+              source,
+              new Set(seenIds),
+              now,
+              syncStartedAt,
+            );
             for (const post of posts) store.put(post);
             resolve(posts);
           } catch (error) {

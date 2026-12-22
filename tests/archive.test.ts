@@ -138,3 +138,13 @@ describe("archive merging", () => {
     expect(sameContent(a, b)).toBe(false);
   });
 });
+
+describe("overlapping syncs", () => {
+  test("markSourceRemoved skips posts another sync saw after this run started", () => {
+    const old = mergePost(undefined, content({ id: "old" }), "bookmarks", 1000);
+    const fresh = mergePost(undefined, content({ id: "fresh" }), "bookmarks", 2000);
+    const changed = markSourceRemoved([old, fresh], "bookmarks", new Set(), 3000, 1500);
+    expect(changed.map((post) => post.id)).toEqual(["old"]);
+    expect(changed[0].sources.bookmarks?.removedAt).toBe(3000);
+  });
+});

@@ -44,9 +44,12 @@ uses the X session already in your browser, and keeps everything in local browse
 - **Survives removal.** After a complete sync of a source, any archived post that no
   longer appears in that list gets `removed`. It stays in the archive, keeps its text
   and categories, and is reachable through the **Removed** filter. If a post reappears
-  later, the removal mark clears. Failed, cancelled, unrecognised or looping responses
-  never count as complete, and the embedded first page counts as seen in a source's
-  first complete sync. A deleted quoted post keeps the copy archived earlier.
+  later, the removal mark clears. Failed, cancelled, unrecognised, error-bearing or
+  looping responses never count as complete; entries Memento cannot parse still protect
+  their post when their id is readable, and an unreadable entry leaves the run
+  incomplete. The embedded first page counts as seen in a source's first complete sync,
+  and a post another tab saved while a sync was running is never marked removed by that
+  older run. A deleted quoted post keeps the copy archived earlier.
 - **Categorizes.** Create named, colored categories with optional auto-sort rules:
   - **Keywords** — comma-separated, case-insensitive, matched against the post and any
     quoted text (`design` also matches `designer`).

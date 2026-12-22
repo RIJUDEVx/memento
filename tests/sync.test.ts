@@ -354,3 +354,74 @@ describe("syncSource", () => {
     expect(describeSyncError(500, "Server broke")).toBe("Server broke");
   });
 });
+
+describe("partial page errors and unparseable entries", () => {
+  test("keeps archiving usable pages when GraphQL returns field errors, but stays incomplete", async () => {
+    const pages: Record<string, PageFetchResult> = {
+      first: {
+        ok: true,
+        payload: {
+          ...(page(["1"], "c2") as Record<string, unknown>),
+          errors: [{ message: "Dependency: Unspecified" }],
+        },
+      },
+      c2: { ok: true, payload: page(["2"], null) },
+    };
+    const streamed: string[][] = [];
+    const result = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async (request) => pages[request.cursor ?? "first"],
+      onPage: (tweets) => {
+        streamed.push(tweets.map((tweet) => tweet.id));
+      },
+    });
+    expect(streamed).toEqual([["1"], ["2"]]);
+    expect(result).toMatchObject({
+      ok: false,
+      complete: false,
+      pages: 2,
+      error: "Dependency: Unspecified",
+    });
+    expect(result.seenIds).toEqual(["1", "2"]);
+  });
+
+  test("counts unparseable tweets with a rest id as seen, but fails on unreadable entries", async () => {
+    const malformedWithId = {
+      entry_id: "tweet-777",
+      content: {
+        __typename: "TimelineTimelineItem",
+        itemContent: {
+          __typename: "TimelineTweet",
+          tweet_results: { result: { __typename: "Tweet", rest_id: "777", futureSchema: true } },
+        },
+      },
+    };
+    const tracked = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async () => ({ ok: true, payload: pageOf([item("1"), malformedWithId], null) }),
+    });
+    expect(tracked).toMatchObject({ ok: true, complete: true });
+    expect([...tracked.seenIds].sort()).toEqual(["1", "777"]);
+
+    const unreadable = {
+      entry_id: "tweet-anon",
+      content: { __typename: "TimelineTimelineItem", itemContent: { __typename: "TimelineTweet" } },
+    };
+    const failed = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async () => ({ ok: true, payload: pageOf([item("1"), unreadable], null) }),
+    });
+    expect(failed).toMatchObject({ ok: false, complete: false });
+    expect(failed.error).toContain("could not read");
+    expect(failed.seenIds).toEqual(["1"]);
+  });
+});

@@ -88,6 +88,8 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
   let cursor: string | null = null;
   let pages = 0;
   let complete = false;
+  let softError: string | null = null;
+  let unreadableEntries = 0;
 
   const cancelled = (): SyncSourceResult => ({
     ok: false,
@@ -133,16 +135,20 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     }
 
     const payloadError = graphqlErrors(result.payload);
-    if (payloadError) return failed(200, payloadError);
     const parsed = parseTimelinePayload(result.payload);
     if (!parsed.recognized) {
-      return failed(200, "X returned an unrecognized History response");
+      return failed(200, payloadError ?? "X returned an unrecognized History response");
     }
     if (timelineSource(result.payload) !== source) {
-      return failed(200, `X returned a different History list than ${source}`);
+      return failed(200, payloadError ?? `X returned a different History list than ${source}`);
     }
+    // X can return a usable timeline alongside field-level GraphQL errors.
+    // Keep archiving the page, but never let this run mark posts removed.
+    if (payloadError && !softError) softError = payloadError;
 
     pages += 1;
+    for (const id of parsed.unparsedTweetIds) seenIds.add(id);
+    unreadableEntries += parsed.unparsedEntries;
     const fresh: PostContent[] = [];
     for (const tweet of parsed.tweets) {
       if (seenIds.has(tweet.id)) continue;
@@ -167,6 +173,13 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     cursor = parsed.cursor;
   }
 
+  if (complete && unreadableEntries > 0) {
+    return failed(
+      200,
+      `X returned ${unreadableEntries} History ${unreadableEntries === 1 ? "entry" : "entries"} Memento could not read`,
+    );
+  }
+  if (complete && softError) return failed(200, softError);
   if (complete) {
     return { ok: true, status: 200, error: null, seenIds: [...seenIds], pages, complete: true };
   }

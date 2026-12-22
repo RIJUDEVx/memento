@@ -76,7 +76,9 @@ Path alias `@/*` maps to `./src/*`.
 - **Storage boundaries.** Posts live in extension-origin IndexedDB and are only
   accessed through background messages (`archive-client.ts`). Categories and sync
   metadata live in `chrome.storage.local` (`storage.ts`). Never open IndexedDB from
-  content/page code. Category mutations go through the background as single deltas
+  content/page code. `loadCategories`/`saveCategories` must reject on storage errors so
+  the background never treats a failed read as an empty list or reports a lost write as
+  success. Category mutations go through the background as single deltas
   (`categories:upsert`, `categories:delete`, `archive:toggle-category`); tabs must not
   save a full category array or full manual-category arrays from tab memory, or two
   tabs will overwrite each other. The background service serializes requests and each
@@ -90,7 +92,10 @@ Path alias `@/*` maps to `./src/*`.
   Keep allowed GraphQL operations limited to `BookmarkTimeline` and `likesQuery` and
   routes to `/i/history` and `/i/history/likes`.
 - **Removal semantics.** Only a complete sync (`result.ok && result.complete`) may call
-  `markRemoved`. Failed, cancelled or capped syncs must leave removal state alone.
+  `markRemoved`, passing the sync's start time so posts another sync touched at or after
+  that time are left alone. Failed, cancelled, capped, error-bearing or partially
+  unreadable syncs must leave removal state alone. Unparseable non-tombstone entries
+  with a readable `rest_id` count as seen; entries without one make the run incomplete.
 - **Categories are evaluated live.** Persist only `manualCategories` and
   `hiddenCategories` per post; never cache auto matches.
 - **Formatting/linting.** `bun fmt` (never formats `.agents`), `bun lint`, `bun test`,

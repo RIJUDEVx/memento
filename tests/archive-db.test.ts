@@ -115,6 +115,17 @@ describe("IndexedDB archive", () => {
     );
   });
 
+  test("markRemoved leaves posts seen after the sync started alone", async () => {
+    const db = freshDb();
+    await db.merge("bookmarks", [tweet("1")], 1000);
+    await db.merge("bookmarks", [tweet("2")], 2000);
+    const changed = await db.markRemoved("bookmarks", [], 3000, 1500);
+    expect(changed.map((post) => post.id)).toEqual(["1"]);
+    const posts = await db.all();
+    expect(posts.find((post) => post.id === "1")?.sources.bookmarks?.removedAt).toBe(3000);
+    expect(posts.find((post) => post.id === "2")?.sources.bookmarks?.removedAt).toBeNull();
+  });
+
   test("reappearing posts clear removedAt and keep firstSeenAt", async () => {
     const db = freshDb();
     await db.merge("likes", [tweet("1")], 1000);
@@ -208,6 +219,24 @@ describe("archive service", () => {
     ).toBe(false);
     expect(
       isArchiveRequest({
+        type: "archive:mark-removed",
+        source: "likes",
+        seenIds: ["1"],
+        now: 1,
+        syncStartedAt: 0,
+      }),
+    ).toBe(true);
+    expect(
+      isArchiveRequest({
+        type: "archive:mark-removed",
+        source: "likes",
+        seenIds: ["1"],
+        now: 1,
+        syncStartedAt: Number.NaN,
+      }),
+    ).toBe(false);
+    expect(
+      isArchiveRequest({
         type: "archive:toggle-category",
         postId: "1",
         categoryId: "c",
@@ -295,6 +324,43 @@ describe("archive service", () => {
       ok: false,
       error: "disk full",
     });
+  });
+
+  test("category storage failures are reported instead of wiping or faking success", async () => {
+    const db = freshDb();
+    const base = fakeCategoryStore([category("existing")]);
+    const failingLoad: CategoryStore = {
+      load: async () => {
+        throw new Error("storage read failed");
+      },
+      save: base.store.save,
+    };
+    const loadService = createArchiveService(db, failingLoad);
+    const upsert = await loadService.handle({
+      type: "categories:upsert",
+      category: category("new-one"),
+    });
+    expect(upsert).toEqual({ ok: false, error: "storage read failed" });
+    expect(base.view.categories.map((item) => item.id)).toEqual(["existing"]);
+
+    let saveAttempts = 0;
+    const failingSave: CategoryStore = {
+      load: base.store.load,
+      save: async () => {
+        saveAttempts += 1;
+        throw new Error("storage write failed");
+      },
+    };
+    const saveService = createArchiveService(db, failingSave);
+    const failedUpsert = await saveService.handle({
+      type: "categories:upsert",
+      category: category("new-two"),
+    });
+    expect(failedUpsert).toEqual({ ok: false, error: "storage write failed" });
+    const failedDelete = await saveService.handle({ type: "categories:delete", id: "existing" });
+    expect(failedDelete).toEqual({ ok: false, error: "storage write failed" });
+    expect(saveAttempts).toBe(2);
+    expect(base.view.categories.map((item) => item.id)).toEqual(["existing"]);
   });
 
   test("category upserts and deletes survive concurrent writes", async () => {

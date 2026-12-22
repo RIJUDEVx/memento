@@ -105,11 +105,15 @@ export function markSourceRemoved(
   source: SourceId,
   seenIds: ReadonlySet<string>,
   now: number,
+  syncStartedAt?: number,
 ): Post[] {
   const changed: Post[] = [];
   for (const post of posts) {
     const state = post.sources[source];
     if (!state || state.removedAt !== null || seenIds.has(post.id)) continue;
+    // Another tab's sync (or an embedded page merge) may have seen this post
+    // after the current run started; that fresher sighting wins.
+    if (syncStartedAt !== undefined && state.lastSeenAt >= syncStartedAt) continue;
     changed.push({
       ...post,
       sources: {

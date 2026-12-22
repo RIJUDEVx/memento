@@ -132,13 +132,14 @@ function fakeBackend(seed: { posts?: Post[]; categories?: Category[]; meta?: Syn
       });
       return merged;
     },
-    markRemoved: async (source, seenIds, now) => {
+    markRemoved: async (source, seenIds, now, syncStartedAt) => {
       calls.push(`markRemoved:${source}`);
       const seen = new Set(seenIds);
       const changed: Post[] = [];
       posts = posts.map((post) => {
         const state = post.sources[source];
         if (!state || state.removedAt !== null || seen.has(post.id)) return post;
+        if (syncStartedAt !== undefined && state.lastSeenAt >= syncStartedAt) return post;
         const next = {
           ...post,
           sources: { ...post.sources, [source]: { ...state, removedAt: now } },

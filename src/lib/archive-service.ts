@@ -16,7 +16,13 @@ import {
 export type ArchiveRequest =
   | { type: "archive:all" }
   | { type: "archive:merge"; source: SourceId; tweets: PostContent[]; now: number }
-  | { type: "archive:mark-removed"; source: SourceId; seenIds: string[]; now: number }
+  | {
+      type: "archive:mark-removed";
+      source: SourceId;
+      seenIds: string[];
+      now: number;
+      syncStartedAt?: number;
+    }
   | { type: "archive:toggle-category"; postId: string; categoryId: string; assigned: boolean }
   | { type: "categories:upsert"; category: Category }
   | { type: "categories:delete"; id: string };
@@ -174,7 +180,8 @@ export function isArchiveRequest(value: unknown): value is ArchiveRequest {
         isSourceId(value.source) &&
         Array.isArray(value.seenIds) &&
         value.seenIds.every((id) => typeof id === "string") &&
-        isTimestamp(value.now)
+        isTimestamp(value.now) &&
+        (value.syncStartedAt === undefined || isTimestamp(value.syncStartedAt))
       );
     case "archive:toggle-category":
       return (
@@ -206,7 +213,12 @@ async function execute(
     case "archive:mark-removed":
       return {
         ok: true,
-        posts: await db.markRemoved(request.source, request.seenIds, request.now),
+        posts: await db.markRemoved(
+          request.source,
+          request.seenIds,
+          request.now,
+          request.syncStartedAt,
+        ),
       };
     case "archive:toggle-category":
       return {
