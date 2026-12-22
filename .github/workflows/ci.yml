@@ -43,7 +43,7 @@ jobs:
         run: bun run build
 
       - name: Upload built extension
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: memento-chrome-mv3
           path: .output/chrome-mv3
