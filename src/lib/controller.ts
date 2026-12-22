@@ -22,6 +22,7 @@ import {
   SOURCE_IDS,
   type SourceId,
   type SyncMeta,
+  type SyncSourceMeta,
 } from "./types";
 
 export interface ArchiveBackend {
@@ -38,7 +39,7 @@ export interface ArchiveBackend {
   deleteCategory(id: string): Promise<Category[]>;
   loadCategories(): Promise<Category[]>;
   loadSyncMeta(): Promise<SyncMeta>;
-  saveSyncMeta(meta: SyncMeta): Promise<void>;
+  updateSyncMeta(source: SourceId, state: SyncSourceMeta): Promise<SyncMeta>;
 }
 
 export interface SyncBridge {
@@ -93,13 +94,6 @@ export interface ArchiveController {
 }
 
 const DEFAULT_STALE_MS = 5 * 60 * 1000;
-
-function cloneSyncMeta(meta: SyncMeta): SyncMeta {
-  return {
-    bookmarks: { ...meta.bookmarks },
-    likes: { ...meta.likes },
-  };
-}
 
 function defaultId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -197,12 +191,32 @@ export function createController(options: ControllerOptions): ArchiveController 
     });
   };
 
+  const sourceStateFromStore = (source: SourceId): SyncSourceMeta => {
+    const meta = store.getSnapshot().syncMeta ?? EMPTY_SYNC_META;
+    return { ...meta[source] };
+  };
+
+  const persistSourceState = async (source: SourceId, state: SyncSourceMeta): Promise<void> => {
+    const meta = await backend.updateSyncMeta(source, state);
+    store.update({ syncMeta: meta });
+  };
+
+  const recordSourceFailure = async (source: SourceId, state: SyncSourceMeta): Promise<void> => {
+    const current = store.getSnapshot().syncMeta ?? EMPTY_SYNC_META;
+    store.update({ syncMeta: { ...current, [source]: state } });
+    try {
+      const meta = await backend.updateSyncMeta(source, state);
+      store.update({ syncMeta: meta });
+    } catch {
+      // Keep the local failure state visible even when storage cannot persist it.
+    }
+  };
+
   const sync = async (): Promise<void> => {
     const initial = store.getSnapshot();
     if (initial.progress.running || !bridge || disposed) return;
     const signal = { aborted: false };
     syncSignal = signal;
-    let meta = cloneSyncMeta(initial.syncMeta ?? EMPTY_SYNC_META);
     const errors: string[] = [];
     let syncedAny = false;
     let cancelled = false;
@@ -232,27 +246,21 @@ export function createController(options: ControllerOptions): ArchiveController 
           if (!query) {
             const message = `Could not reach X's ${label} list. Reload x.com and try again.`;
             errors.push(message);
-            meta = {
-              ...meta,
-              [source]: {
-                ...meta[source],
-                lastAttemptAt: now(),
-                complete: false,
-                lastError: message,
-              },
-            };
-            await backend.saveSyncMeta(meta);
-            store.update({ syncMeta: meta });
+            await recordSourceFailure(source, {
+              ...sourceStateFromStore(source),
+              lastAttemptAt: now(),
+              complete: false,
+              lastError: message,
+            });
             continue;
           }
 
           attemptAt = now();
-          meta = {
-            ...meta,
-            [source]: { ...meta[source], lastAttemptAt: attemptAt, lastError: null },
-          };
-          await backend.saveSyncMeta(meta);
-          store.update({ syncMeta: meta });
+          await persistSourceState(source, {
+            ...sourceStateFromStore(source),
+            lastAttemptAt: attemptAt,
+            lastError: null,
+          });
 
           const result = await syncSource({
             source,
@@ -276,17 +284,12 @@ export function createController(options: ControllerOptions): ArchiveController 
 
           if (signal.aborted || result.error === "Sync cancelled") {
             cancelled = true;
-            meta = {
-              ...meta,
-              [source]: {
-                ...meta[source],
-                lastAttemptAt: attemptAt,
-                complete: false,
-                lastError: null,
-              },
-            };
-            await backend.saveSyncMeta(meta);
-            store.update({ syncMeta: meta });
+            await recordSourceFailure(source, {
+              ...sourceStateFromStore(source),
+              lastAttemptAt: attemptAt,
+              complete: false,
+              lastError: null,
+            });
             break;
           }
 
@@ -299,49 +302,32 @@ export function createController(options: ControllerOptions): ArchiveController 
             store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
             notifyPostsChanged();
             delete embeddedSeenIds[source];
-            meta = {
-              ...meta,
-              [source]: {
-                lastAttemptAt: attemptAt,
-                lastSuccessAt: finishedAt,
-                complete: true,
-                lastError: null,
-              },
-            };
+            await persistSourceState(source, {
+              lastAttemptAt: attemptAt,
+              lastSuccessAt: finishedAt,
+              complete: true,
+              lastError: null,
+            });
             syncedAny = true;
           } else {
             const message = describeSyncError(result.status, result.error ?? "Sync failed");
             errors.push(message);
-            meta = {
-              ...meta,
-              [source]: {
-                ...meta[source],
-                lastAttemptAt: attemptAt,
-                complete: false,
-                lastError: message,
-              },
-            };
+            await persistSourceState(source, {
+              ...sourceStateFromStore(source),
+              lastAttemptAt: attemptAt,
+              complete: false,
+              lastError: message,
+            });
           }
-          await backend.saveSyncMeta(meta);
-          store.update({ syncMeta: meta });
         } catch (error) {
           const message = error instanceof Error ? error.message : "Sync failed";
           errors.push(message);
-          meta = {
-            ...meta,
-            [source]: {
-              ...meta[source],
-              lastAttemptAt: attemptAt ?? now(),
-              complete: false,
-              lastError: message,
-            },
-          };
-          try {
-            await backend.saveSyncMeta(meta);
-          } catch {
-            // Keep the in-memory failure visible even if storage is unavailable.
-          }
-          store.update({ syncMeta: meta });
+          await recordSourceFailure(source, {
+            ...sourceStateFromStore(source),
+            lastAttemptAt: attemptAt ?? now(),
+            complete: false,
+            lastError: message,
+          });
         }
       }
     } finally {

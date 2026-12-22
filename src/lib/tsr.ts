@@ -597,7 +597,9 @@ export function extractGraphqlPayloads(scripts: readonly string[]): unknown[] {
 
 /** Read query descriptors and GraphQL payloads from captured inline scripts. */
 export function inspectTsrScripts(scripts: readonly string[]): TsrInspection {
-  const streamScripts = scripts.filter((text) => text.includes("$_TSR.router"));
+  const streamScripts = scripts.filter(
+    (text) => text.includes("$_TSR") || text.includes("$R[0]") || text.includes("$R=>"),
+  );
   const router = parseTsrStream(streamScripts);
   return { queries: extractQueries(router), payloads: extractGraphqlPayloads(scripts) };
 }

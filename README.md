@@ -196,10 +196,11 @@ extension is split across two worlds:
    manual categories and removal state.
 4. **`background.ts`** runs the only archive service that touches IndexedDB. It
    validates every message and serializes `all`, `merge`, `mark-removed`,
-   `toggle-category` and the category `upsert`/`delete` read-modify-write on
-   `chrome.storage.local`. Each database mutation reads and writes inside one
-   readwrite transaction, so concurrent merges, syncs and category clicks never
-   overwrite each other with stale copies.
+   `toggle-category`, per-source sync metadata updates and the category
+   `upsert`/`delete` read-modify-write on `chrome.storage.local`. Each database mutation
+   reads and writes inside one readwrite transaction, and storage failures are reported
+   back instead of being swallowed, so concurrent merges, syncs and category clicks
+   never overwrite each other with stale copies.
 
 Removal is only marked after a **complete** pagination pass. A failed or cancelled sync
 never marks anything removed; the post's `lastError` is shown in the sidebar and on the

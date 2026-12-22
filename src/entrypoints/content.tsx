@@ -9,6 +9,7 @@ import {
   archiveDeleteCategory,
   archiveMarkRemoved,
   archiveMerge,
+  archiveSetSyncSource,
   archiveToggleCategory,
   archiveUpsertCategory,
 } from "@/lib/archive-client";
@@ -16,7 +17,7 @@ import { createBridgeClient } from "@/lib/bridge-client";
 import { type ArchiveBackend, createController } from "@/lib/controller";
 import { injectEarlyHostStyles, isHistoryPath, removeEarlyHostStyles } from "@/lib/host";
 import { installShortcuts } from "@/lib/shortcuts";
-import { loadCategories, loadSyncMeta, onArchiveStorageChanged, saveSyncMeta } from "@/lib/storage";
+import { loadCategories, loadSyncMeta, onArchiveStorageChanged } from "@/lib/storage";
 import "@/styles/fonts.css";
 import "@/styles/app.css";
 
@@ -47,7 +48,7 @@ export default defineContentScript({
       deleteCategory: (id) => archiveDeleteCategory(id),
       loadCategories,
       loadSyncMeta,
-      saveSyncMeta,
+      updateSyncMeta: (source, state) => archiveSetSyncSource(source, state),
     };
 
     const tabChannel =

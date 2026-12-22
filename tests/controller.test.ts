@@ -170,10 +170,11 @@ function fakeBackend(seed: { posts?: Post[]; categories?: Category[]; meta?: Syn
       return [...categories];
     },
     loadCategories: async () => categories,
-    loadSyncMeta: async () => meta,
-    saveSyncMeta: async (next) => {
-      calls.push("saveSyncMeta");
-      meta = structuredClone(next);
+    loadSyncMeta: async () => structuredClone(meta),
+    updateSyncMeta: async (source, state) => {
+      calls.push(`updateSyncMeta:${source}`);
+      meta = { ...meta, [source]: { ...state } };
+      return structuredClone(meta);
     },
   };
   return { backend, calls, readMeta: () => meta };
@@ -697,6 +698,87 @@ describe("archive controller", () => {
     expect(store.getSnapshot().query.removedOnly).toBe(false);
     controller.showAllPosts();
     controller.dispose();
+  });
+
+  test("concurrent syncs in two tabs keep each other's source metadata", async () => {
+    const sharedMeta: SyncMeta = structuredClone(EMPTY_SYNC_META);
+    let queue: Promise<unknown> = Promise.resolve();
+    const updateSyncMeta = (source: "bookmarks" | "likes", state: SyncMeta["bookmarks"]) => {
+      const task = queue.then(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        sharedMeta[source] = { ...state };
+        return structuredClone(sharedMeta);
+      });
+      queue = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      return task;
+    };
+    const baseBackend: ArchiveBackend = {
+      allPosts: async () => [],
+      merge: async () => [],
+      markRemoved: async () => [],
+      toggleCategory: async () => [],
+      upsertCategory: async () => [],
+      deleteCategory: async () => [],
+      loadCategories: async () => [],
+      loadSyncMeta: async () => structuredClone(sharedMeta),
+      updateSyncMeta,
+    };
+    const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const queries = {
+      bookmarks: bookmarkQuery,
+      likes: { id: "likesId", name: "likesQuery" as const, variables: { cursor: null } },
+    };
+    const storeA = createAppStore({ ...initialState("/i/history"), queries });
+    const storeB = createAppStore({ ...initialState("/i/history"), queries });
+    const controllerA = createController({
+      store: storeA,
+      backend: baseBackend,
+      now: () => 200,
+      autoSync: false,
+      delayMs: 0,
+      sleep: async () => {},
+      syncDelayMs: 0,
+      bridge: {
+        fetchRoute: async () => ({ ok: true, queries, payloads: [] }),
+        fetchPage: async (query) => {
+          if (query.name === "BookmarkTimeline") {
+            await delay(20);
+            return { ok: true, payload: timelinePayload([], null) };
+          }
+          return { ok: false, status: 403, error: "Forbidden" };
+        },
+      },
+    });
+    const controllerB = createController({
+      store: storeB,
+      backend: baseBackend,
+      now: () => 100,
+      autoSync: false,
+      sleep: async () => {},
+      syncDelayMs: 0,
+      bridge: {
+        fetchRoute: async () => ({ ok: true, queries, payloads: [] }),
+        fetchPage: async (query) => {
+          if (query.name === "BookmarkTimeline") {
+            await delay(5);
+            return { ok: false, status: 403, error: "Forbidden" };
+          }
+          await delay(40);
+          return {
+            ok: true,
+            payload: timelinePayload([], null, "favorites_by_time_timeline_v2"),
+          };
+        },
+      },
+    });
+    await Promise.all([controllerA.sync(), controllerB.sync()]);
+    expect(sharedMeta.bookmarks).toMatchObject({ complete: true, lastSuccessAt: 200 });
+    expect(sharedMeta.likes).toMatchObject({ complete: true, lastSuccessAt: 100 });
+    controllerA.dispose();
+    controllerB.dispose();
   });
 
   test("notifies other tabs after persisted post changes", async () => {

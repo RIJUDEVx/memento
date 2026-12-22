@@ -11,6 +11,8 @@ import {
   type QuotedPost,
   SOURCE_IDS,
   type SourceId,
+  type SyncMeta,
+  type SyncSourceMeta,
 } from "./types";
 
 export type ArchiveRequest =
@@ -25,14 +27,21 @@ export type ArchiveRequest =
     }
   | { type: "archive:toggle-category"; postId: string; categoryId: string; assigned: boolean }
   | { type: "categories:upsert"; category: Category }
-  | { type: "categories:delete"; id: string };
+  | { type: "categories:delete"; id: string }
+  | { type: "sync:set-source"; source: SourceId; state: SyncSourceMeta };
 
 export type ArchiveResponse =
-  { ok: true; posts: Post[]; categories?: Category[] } | { ok: false; error: string };
+  | { ok: true; posts: Post[]; categories?: Category[]; syncMeta?: SyncMeta }
+  | { ok: false; error: string };
 
 export interface CategoryStore {
   load(): Promise<Category[]>;
   save(categories: readonly Category[]): Promise<void>;
+}
+
+export interface SyncMetaStore {
+  load(): Promise<SyncMeta>;
+  save(meta: SyncMeta): Promise<void>;
 }
 
 export interface ArchiveService {
@@ -163,6 +172,16 @@ export function isCategory(value: unknown): value is Category {
   );
 }
 
+export function isSyncSourceMeta(value: unknown): value is SyncSourceMeta {
+  return (
+    isRecord(value) &&
+    (value.lastAttemptAt === null || isTimestamp(value.lastAttemptAt)) &&
+    (value.lastSuccessAt === null || isTimestamp(value.lastSuccessAt)) &&
+    typeof value.complete === "boolean" &&
+    (value.lastError === null || typeof value.lastError === "string")
+  );
+}
+
 export function isArchiveRequest(value: unknown): value is ArchiveRequest {
   if (!isRecord(value)) return false;
   switch (value.type) {
@@ -195,6 +214,8 @@ export function isArchiveRequest(value: unknown): value is ArchiveRequest {
       return isCategory(value.category);
     case "categories:delete":
       return typeof value.id === "string" && value.id.length > 0;
+    case "sync:set-source":
+      return isSourceId(value.source) && isSyncSourceMeta(value.state);
     default:
       return false;
   }
@@ -203,6 +224,7 @@ export function isArchiveRequest(value: unknown): value is ArchiveRequest {
 async function execute(
   db: ArchiveDb,
   categoriesStore: CategoryStore,
+  syncMetaStore: SyncMetaStore,
   request: ArchiveRequest,
 ): Promise<ArchiveResponse> {
   switch (request.type) {
@@ -244,6 +266,12 @@ async function execute(
       await categoriesStore.save(next);
       return { ok: true, posts: [], categories: next };
     }
+    case "sync:set-source": {
+      const current = await syncMetaStore.load();
+      const next: SyncMeta = { ...current, [request.source]: request.state };
+      await syncMetaStore.save(next);
+      return { ok: true, posts: [], syncMeta: next };
+    }
   }
 }
 
@@ -252,7 +280,11 @@ async function execute(
  * transactions also serialize overlapping writes, while the queue makes the
  * chrome.storage read-modify-write for categories atomic across tabs.
  */
-export function createArchiveService(db: ArchiveDb, categories: CategoryStore): ArchiveService {
+export function createArchiveService(
+  db: ArchiveDb,
+  categories: CategoryStore,
+  syncMeta: SyncMetaStore,
+): ArchiveService {
   let tail: Promise<unknown> = Promise.resolve();
   const run = <T>(task: () => Promise<T>): Promise<T> => {
     const result = tail.then(task, task);
@@ -267,7 +299,7 @@ export function createArchiveService(db: ArchiveDb, categories: CategoryStore): 
     handle(request) {
       return run(async () => {
         try {
-          return await execute(db, categories, request);
+          return await execute(db, categories, syncMeta, request);
         } catch (error) {
           return {
             ok: false as const,

@@ -44,8 +44,9 @@ const backend: ArchiveBackend = {
   },
   loadCategories: async () => categories,
   loadSyncMeta: async () => meta,
-  saveSyncMeta: async (next) => {
-    meta = { ...next };
+  updateSyncMeta: async (source, state) => {
+    meta = { ...meta, [source]: state };
+    return { ...meta };
   },
 };
 

@@ -79,20 +79,12 @@ export async function saveCategories(categories: readonly Category[]): Promise<v
 }
 
 export async function loadSyncMeta(): Promise<SyncMeta> {
-  try {
-    const result = await browser.storage.local.get(SYNC_KEY);
-    return result[SYNC_KEY] === undefined ? EMPTY_SYNC_META : coerceSyncMeta(result[SYNC_KEY]);
-  } catch {
-    return EMPTY_SYNC_META;
-  }
+  const result = await browser.storage.local.get(SYNC_KEY);
+  return result[SYNC_KEY] === undefined ? EMPTY_SYNC_META : coerceSyncMeta(result[SYNC_KEY]);
 }
 
 export async function saveSyncMeta(meta: SyncMeta): Promise<void> {
-  try {
-    await browser.storage.local.set({ [SYNC_KEY]: meta });
-  } catch {
-    // Best-effort, same as categories.
-  }
+  await browser.storage.local.set({ [SYNC_KEY]: meta });
 }
 
 export function onArchiveStorageChanged(

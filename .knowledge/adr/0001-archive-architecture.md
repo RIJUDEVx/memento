@@ -107,6 +107,12 @@ without altering the architecture above:
   but keep the run incomplete. `markRemoved` receives the sync start time and skips
   posts whose source was seen at or after it, protecting overlapping tab syncs. The
   seroval `Reader.string()` bounds-checks `\u{...}` escapes like `readJsString`.
+- **Sync metadata ownership and split stream parts (third review pass).** Sync metadata
+  updates are per-source requests (`sync:set-source`) on the serialized background
+  service, which merges them into the latest stored `SyncMeta`; the sync-meta storage
+  helpers reject on errors like the category helpers. `inspectTsrScripts` again passes
+  every script that may define references (`$_TSR`, `$R[0]`, `$R=>`) to the shared
+  reader, while the reader skips strings/comments and prefers the first router value.
 - **Content preservation and parsing.** A tombstoned quoted post keeps its archived
   copy; entity indices are converted from code points to UTF-16 before slicing; HTML
   entities are decoded once; only `http`/`https` URLs are kept; createdAt is bounded to

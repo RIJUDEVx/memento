@@ -98,3 +98,12 @@ test("reader tolerates invalid unicode escapes in a router script", () => {
   expect(inspection.queries.bookmarks?.id).toBe("goodId");
   expect(String(inspection.queries.bookmarks?.variables.note)).toContain("\uFFFD");
 });
+
+test("reads reference bodies split across scripts from the router assignment", () => {
+  const body = `($R=>$R[0]={matches:[{bookmarksQuery:{id:"splitId",name:"BookmarkTimeline",variables:{count:20}}}]})($R["tsr"]);`;
+  const marker = "$_TSR.router=$R[0];";
+  const inspection = inspectTsrScripts([body, marker]);
+  expect(inspection.queries.bookmarks?.id).toBe("splitId");
+  const reversed = inspectTsrScripts([marker, body]);
+  expect(reversed.queries.bookmarks?.id).toBe("splitId");
+});

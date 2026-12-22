@@ -9,7 +9,7 @@ import {
   isArchiveRequest,
   isPostContent,
 } from "@/lib/archive-service";
-import type { Category, PostContent } from "@/lib/types";
+import { type Category, EMPTY_SYNC_META, type PostContent, type SyncMeta } from "@/lib/types";
 
 let counter = 0;
 function freshDb(factory?: IDBFactory) {
@@ -41,6 +41,22 @@ function category(id: string, name = id): Category {
     domains: [],
     createdAt: 1,
   };
+}
+
+function fakeSyncMetaStore(seed: SyncMeta = EMPTY_SYNC_META) {
+  const view = { meta: structuredClone(seed), saves: 0 };
+  const store = {
+    load: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return structuredClone(view.meta);
+    },
+    save: async (next: SyncMeta) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      view.meta = structuredClone(next);
+      view.saves += 1;
+    },
+  };
+  return { store, view };
 }
 
 function fakeCategoryStore(seed: Category[] = []) {
@@ -289,7 +305,7 @@ describe("archive service", () => {
 
   test("handles archive requests and converts thrown errors into failures", async () => {
     const db = freshDb();
-    const service = createArchiveService(db, fakeCategoryStore().store);
+    const service = createArchiveService(db, fakeCategoryStore().store, fakeSyncMetaStore().store);
     expect(
       await service.handle({
         type: "archive:merge",
@@ -319,7 +335,11 @@ describe("archive service", () => {
         throw new Error("disk full");
       },
     };
-    const brokenService = createArchiveService(broken, fakeCategoryStore().store);
+    const brokenService = createArchiveService(
+      broken,
+      fakeCategoryStore().store,
+      fakeSyncMetaStore().store,
+    );
     expect(await brokenService.handle({ type: "archive:all" })).toEqual({
       ok: false,
       error: "disk full",
@@ -335,7 +355,7 @@ describe("archive service", () => {
       },
       save: base.store.save,
     };
-    const loadService = createArchiveService(db, failingLoad);
+    const loadService = createArchiveService(db, failingLoad, fakeSyncMetaStore().store);
     const upsert = await loadService.handle({
       type: "categories:upsert",
       category: category("new-one"),
@@ -351,7 +371,7 @@ describe("archive service", () => {
         throw new Error("storage write failed");
       },
     };
-    const saveService = createArchiveService(db, failingSave);
+    const saveService = createArchiveService(db, failingSave, fakeSyncMetaStore().store);
     const failedUpsert = await saveService.handle({
       type: "categories:upsert",
       category: category("new-two"),
@@ -366,7 +386,7 @@ describe("archive service", () => {
   test("category upserts and deletes survive concurrent writes", async () => {
     const db = freshDb();
     const { store, view } = fakeCategoryStore([category("existing")]);
-    const service = createArchiveService(db, store);
+    const service = createArchiveService(db, store, fakeSyncMetaStore().store);
     await Promise.all([
       service.handle({ type: "categories:upsert", category: category("cat-a", "Alpha") }),
       service.handle({ type: "categories:upsert", category: category("cat-b", "Beta") }),
@@ -383,5 +403,48 @@ describe("archive service", () => {
     if (deleted.ok)
       expect(deleted.categories?.map((item) => item.id)).toEqual(["existing", "cat-b"]);
     expect(view.categories.map((item) => item.id)).toEqual(["existing", "cat-b"]);
+  });
+
+  test("per-source sync metadata updates preserve the other source and serialize", async () => {
+    const db = freshDb();
+    const { store: syncStore, view } = fakeSyncMetaStore();
+    const service = createArchiveService(db, fakeCategoryStore().store, syncStore);
+    const bookmarksState = {
+      lastAttemptAt: 10,
+      lastSuccessAt: 20,
+      complete: true,
+      lastError: null,
+    };
+    const likesState = { lastAttemptAt: 30, lastSuccessAt: 40, complete: true, lastError: null };
+    await Promise.all([
+      service.handle({ type: "sync:set-source", source: "bookmarks", state: bookmarksState }),
+      service.handle({ type: "sync:set-source", source: "likes", state: likesState }),
+    ]);
+    expect(view.meta.bookmarks).toEqual(bookmarksState);
+    expect(view.meta.likes).toEqual(likesState);
+
+    const failed = await service.handle({
+      type: "sync:set-source",
+      source: "bookmarks",
+      state: { lastAttemptAt: 50, lastSuccessAt: 20, complete: false, lastError: "x" },
+    });
+    expect(failed).toMatchObject({ ok: true });
+    expect(view.meta.likes).toEqual(likesState);
+    expect(view.meta.bookmarks).toMatchObject({ complete: false, lastError: "x" });
+
+    expect(
+      isArchiveRequest({
+        type: "sync:set-source",
+        source: "bookmarks",
+        state: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
+      }),
+    ).toBe(true);
+    expect(
+      isArchiveRequest({
+        type: "sync:set-source",
+        source: "bookmarks",
+        state: { lastAttemptAt: "no", lastSuccessAt: null, complete: true, lastError: null },
+      }),
+    ).toBe(false);
   });
 });

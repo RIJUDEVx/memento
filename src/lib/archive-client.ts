@@ -1,7 +1,7 @@
 import { browser } from "wxt/browser";
 
 import type { ArchiveRequest, ArchiveResponse } from "./archive-service";
-import type { Category, Post, PostContent, SourceId } from "./types";
+import type { Category, Post, PostContent, SourceId, SyncMeta, SyncSourceMeta } from "./types";
 
 async function send(request: ArchiveRequest): Promise<ArchiveResponse> {
   let response: ArchiveResponse;
@@ -62,6 +62,16 @@ export async function archiveToggleCategory(
   assigned: boolean,
 ): Promise<Post[]> {
   return unwrapPosts(await send({ type: "archive:toggle-category", postId, categoryId, assigned }));
+}
+
+export async function archiveSetSyncSource(
+  source: SourceId,
+  state: SyncSourceMeta,
+): Promise<SyncMeta> {
+  const response = await send({ type: "sync:set-source", source, state });
+  if (!response.ok) throw new Error(response.error);
+  if (!response.syncMeta) throw new Error("Memento's background worker returned no sync metadata");
+  return response.syncMeta;
 }
 
 export async function archiveUpsertCategory(category: Category): Promise<Category[]> {

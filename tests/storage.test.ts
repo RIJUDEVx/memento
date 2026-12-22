@@ -23,7 +23,8 @@ Object.assign(globalThis, {
   },
 });
 
-const { loadCategories, saveCategories } = await import("@/lib/storage");
+const { loadCategories, saveCategories, loadSyncMeta, saveSyncMeta } =
+  await import("@/lib/storage");
 
 const category = {
   id: "cat-a",
@@ -52,5 +53,21 @@ describe("category storage", () => {
     await expect(saveCategories([])).rejects.toThrow("storage write failed");
     failSet = false;
     expect(stored["memento:categories"]).toEqual([category]);
+  });
+
+  test("sync metadata reads and writes also reject on storage errors", async () => {
+    const meta = {
+      bookmarks: { lastAttemptAt: 1, lastSuccessAt: 2, complete: true, lastError: null },
+      likes: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
+    };
+    stored = { "memento:sync": meta };
+    expect(await loadSyncMeta()).toEqual(meta);
+    await saveSyncMeta(meta);
+    failGet = true;
+    await expect(loadSyncMeta()).rejects.toThrow("storage read failed");
+    failGet = false;
+    failSet = true;
+    await expect(saveSyncMeta(meta)).rejects.toThrow("storage write failed");
+    failSet = false;
   });
 });
