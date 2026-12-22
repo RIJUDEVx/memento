@@ -1,4 +1,5 @@
 import { markSourceRemoved, mergePost } from "./archive";
+import { setCategory } from "./categorize";
 import type { Post, PostContent, SourceId } from "./types";
 
 const DB_NAME = "memento-archive";
@@ -9,11 +10,7 @@ export interface ArchiveDb {
   all(): Promise<Post[]>;
   merge(source: SourceId, tweets: readonly PostContent[], now: number): Promise<Post[]>;
   markRemoved(source: SourceId, seenIds: readonly string[], now: number): Promise<Post[]>;
-  setCategories(
-    postId: string,
-    manualCategories: readonly string[],
-    hiddenCategories: readonly string[],
-  ): Promise<Post>;
+  toggleCategory(postId: string, categoryId: string, assigned: boolean, now: number): Promise<Post>;
 }
 
 export interface ArchiveDbOptions {
@@ -52,66 +49,146 @@ function openDatabase(name: string, factory: IDBFactory): Promise<IDBDatabase> {
   });
 }
 
-/** IndexedDB lives on the extension origin, not x.com's; only the background worker touches it. */
+/**
+ * IndexedDB lives on the extension origin, not x.com's; only the background
+ * worker touches it. Every mutation reads and writes inside one readwrite
+ * transaction so concurrent page merges, syncs and category toggles cannot
+ * overwrite each other with stale copies.
+ */
 export function createArchiveDb(options: ArchiveDbOptions = {}): ArchiveDb {
   const name = options.name ?? DB_NAME;
   const factory = options.factory ?? globalThis.indexedDB;
   let opening: Promise<IDBDatabase> | null = null;
+
   const open = (): Promise<IDBDatabase> => {
-    if (!opening) opening = openDatabase(name, factory);
+    if (!opening) {
+      opening = openDatabase(name, factory)
+        .then((db) => {
+          db.onversionchange = () => {
+            db.close();
+            opening = null;
+          };
+          return db;
+        })
+        .catch((error) => {
+          opening = null;
+          throw error;
+        });
+    }
     return opening;
   };
 
   const all = async (): Promise<Post[]> => {
     const db = await open();
     const tx = db.transaction(STORE, "readonly");
+    const done = transactionDone(tx);
     const posts = await requestToPromise(tx.objectStore(STORE).getAll() as IDBRequest<Post[]>);
-    await transactionDone(tx);
+    await done;
     return posts;
   };
 
   return {
     all,
+
     async merge(source, tweets, now) {
       if (tweets.length === 0) return [];
       const db = await open();
-      const existing = await all();
-      const byId = new Map(existing.map((post) => [post.id, post]));
-      const merged = tweets.map((tweet) => mergePost(byId.get(tweet.id), tweet, source, now));
       const tx = db.transaction(STORE, "readwrite");
+      const done = transactionDone(tx);
       const store = tx.objectStore(STORE);
-      for (const post of merged) store.put(post);
-      await transactionDone(tx);
+      const merged = await new Promise<Post[]>((resolve, reject) => {
+        const out: Post[] = [];
+        let index = 0;
+        const next = () => {
+          if (index >= tweets.length) {
+            resolve(out);
+            return;
+          }
+          const tweet = tweets[index];
+          index += 1;
+          const request = store.get(tweet.id) as IDBRequest<Post | undefined>;
+          request.onsuccess = () => {
+            try {
+              const post = mergePost(request.result, tweet, source, now);
+              store.put(post);
+              out.push(post);
+              next();
+            } catch (error) {
+              reject(error instanceof Error ? error : new Error("Could not merge post"));
+            }
+          };
+          request.onerror = () =>
+            reject(request.error ?? new Error("Could not read archived post"));
+        };
+        next();
+      }).catch(async (error) => {
+        await done.catch(() => {});
+        throw error;
+      });
+      await done;
       return merged;
     },
+
     async markRemoved(source, seenIds, now) {
       const db = await open();
-      const existing = await all();
-      const changed = markSourceRemoved(existing, source, new Set(seenIds), now);
-      if (changed.length === 0) return [];
       const tx = db.transaction(STORE, "readwrite");
+      const done = transactionDone(tx);
       const store = tx.objectStore(STORE);
-      for (const post of changed) store.put(post);
-      await transactionDone(tx);
+      const changed = await new Promise<Post[]>((resolve, reject) => {
+        const request = store.getAll() as IDBRequest<Post[]>;
+        request.onsuccess = () => {
+          try {
+            const posts = markSourceRemoved(request.result, source, new Set(seenIds), now);
+            for (const post of posts) store.put(post);
+            resolve(posts);
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error("Could not mark posts removed"));
+          }
+        };
+        request.onerror = () => reject(request.error ?? new Error("Could not read archived posts"));
+      }).catch(async (error) => {
+        await done.catch(() => {});
+        throw error;
+      });
+      await done;
       return changed;
     },
-    async setCategories(postId, manualCategories, hiddenCategories) {
+
+    async toggleCategory(postId, categoryId, assigned, now) {
       const db = await open();
       const tx = db.transaction(STORE, "readwrite");
+      const done = transactionDone(tx);
       const store = tx.objectStore(STORE);
-      const existing = await requestToPromise(store.get(postId) as IDBRequest<Post | undefined>);
-      if (!existing) {
-        tx.abort();
-        throw new Error("That post is no longer in the archive");
-      }
-      const updated: Post = {
-        ...existing,
-        manualCategories: [...new Set(manualCategories)],
-        hiddenCategories: [...new Set(hiddenCategories)],
-        updatedAt: Date.now(),
-      };
-      store.put(updated);
-      await transactionDone(tx);
+      const updated = await new Promise<Post>((resolve, reject) => {
+        const request = store.get(postId) as IDBRequest<Post | undefined>;
+        request.onsuccess = () => {
+          const existing = request.result;
+          if (!existing) {
+            reject(new Error("That post is no longer in the archive"));
+            try {
+              tx.abort();
+            } catch {
+              // Transaction already finished.
+            }
+            return;
+          }
+          try {
+            const next: Post = {
+              ...setCategory(existing, categoryId, assigned),
+              updatedAt: now,
+            };
+            store.put(next);
+            resolve(next);
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error("Could not update category"));
+          }
+        };
+        request.onerror = () => reject(request.error ?? new Error("Could not read archived post"));
+      }).catch(async (error) => {
+        await done.catch(() => {});
+        throw error;
+      });
+      await done;
       return updated;
     },
   };

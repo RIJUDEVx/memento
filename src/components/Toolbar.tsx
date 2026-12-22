@@ -97,10 +97,10 @@ export default function Toolbar({
             value={query.search}
             onChange={(event) => controller.setQuery({ search: event.target.value })}
             onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                if (query.search) controller.setQuery({ search: "" });
-                else event.currentTarget.blur();
-              }
+              if (event.key !== "Escape") return;
+              event.stopPropagation();
+              if (query.search) controller.setQuery({ search: "" });
+              else event.currentTarget.blur();
             }}
           />
           {query.search ? (

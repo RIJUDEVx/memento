@@ -1,9 +1,22 @@
 import { describe, expect, test } from "bun:test";
 
 import { createAppStore, initialState } from "@/lib/app-store";
-import { derivePosts, selectDerived } from "@/lib/categorize";
-import { type ArchiveBackend, createController, type SyncBridge } from "@/lib/controller";
-import { formatCompact, formatDuration, formatPostTime, formatSyncedAt } from "@/lib/format";
+import { derivePosts, selectDerived, setCategory } from "@/lib/categorize";
+import {
+  type ArchiveBackend,
+  type ArchiveController,
+  createController,
+  type SyncBridge,
+} from "@/lib/controller";
+import {
+  formatCompact,
+  formatDuration,
+  formatPostTime,
+  formatSyncedAt,
+  toIsoDate,
+  xPostUrl,
+  xProfileUrl,
+} from "@/lib/format";
 import {
   type Category,
   EMPTY_SYNC_META,
@@ -46,6 +59,22 @@ function archived(content: PostContent, source: "bookmarks" | "likes" = "bookmar
   };
 }
 
+function rawTweet(id: string, text = `Tweet ${id}`) {
+  return {
+    __typename: "Tweet",
+    rest_id: id,
+    core: {
+      user_results: {
+        result: {
+          rest_id: `u-${id}`,
+          core: { name: `Author ${id}`, screen_name: `author${id}` },
+        },
+      },
+    },
+    details: { full_text: text, created_at_ms: 1000 + Number(id) },
+  };
+}
+
 function timelinePayload(
   ids: string[],
   cursor: string | null,
@@ -55,23 +84,7 @@ function timelinePayload(
     entry_id: `tweet-${id}`,
     content: {
       __typename: "TimelineTimelineItem",
-      itemContent: {
-        tweet_results: {
-          result: {
-            __typename: "Tweet",
-            rest_id: id,
-            core: {
-              user_results: {
-                result: {
-                  rest_id: `u-${id}`,
-                  core: { name: `Author ${id}`, screen_name: `author${id}` },
-                },
-              },
-            },
-            details: { full_text: `Tweet ${id}`, created_at_ms: 1000 + Number(id) },
-          },
-        },
-      },
+      itemContent: { tweet_results: { result: rawTweet(id) } },
     },
   }));
   if (cursor) {
@@ -135,26 +148,34 @@ function fakeBackend(seed: { posts?: Post[]; categories?: Category[]; meta?: Syn
       });
       return changed;
     },
-    setCategories: async (postId, manual, hidden) => {
-      calls.push(`setCategories:${postId}`);
+    toggleCategory: async (postId, categoryId, assigned) => {
+      calls.push(`toggleCategory:${postId}:${categoryId}:${assigned}`);
       const existing = posts.find((post) => post.id === postId);
       if (!existing) throw new Error("missing post");
-      const next = { ...existing, manualCategories: [...manual], hiddenCategories: [...hidden] };
+      const next = setCategory(existing, categoryId, assigned);
       posts = posts.map((post) => (post.id === postId ? next : post));
       return [next];
     },
-    loadCategories: async () => categories,
-    saveCategories: async (next) => {
-      calls.push("saveCategories");
-      categories = [...next];
+    upsertCategory: async (category) => {
+      calls.push(`upsertCategory:${category.id}`);
+      categories = categories.some((item) => item.id === category.id)
+        ? categories.map((item) => (item.id === category.id ? category : item))
+        : [...categories, category];
+      return [...categories];
     },
+    deleteCategory: async (id) => {
+      calls.push(`deleteCategory:${id}`);
+      categories = categories.filter((item) => item.id !== id);
+      return [...categories];
+    },
+    loadCategories: async () => categories,
     loadSyncMeta: async () => meta,
     saveSyncMeta: async (next) => {
       calls.push("saveSyncMeta");
-      meta = next;
+      meta = structuredClone(next);
     },
   };
-  return { backend, calls };
+  return { backend, calls, readMeta: () => meta };
 }
 
 function fakeBridge(pages: Record<string, unknown[]>) {
@@ -184,6 +205,12 @@ function fakeBridge(pages: Record<string, unknown[]>) {
   return { bridge, routeCalls };
 }
 
+const bookmarkQuery: QueryDescriptor = {
+  id: "bmId",
+  name: "BookmarkTimeline",
+  variables: { count: 20, cursor: null },
+};
+
 describe("archive controller", () => {
   test("init hydrates the archive and sync paginates, merges and marks removals", async () => {
     const seed = {
@@ -197,9 +224,7 @@ describe("archive controller", () => {
     });
     const store = createAppStore({
       ...initialState("/i/history"),
-      queries: {
-        bookmarks: { id: "bmId", name: "BookmarkTimeline", variables: { count: 20, cursor: null } },
-      },
+      queries: { bookmarks: bookmarkQuery },
     });
     const controller = createController({
       store,
@@ -234,7 +259,42 @@ describe("archive controller", () => {
     controller.dispose();
   });
 
-  test("failed sync reports an error and never marks posts removed", async () => {
+  test("posts from the embedded first page are not marked removed by the first complete sync", async () => {
+    const seed = { posts: [archived(tweet("8")), archived(tweet("1"))] };
+    const { backend } = fakeBackend(seed);
+    const { bridge } = fakeBridge({
+      "BookmarkTimeline:first": [timelinePayload(["1"], null)],
+      "likesQuery:first": [timelinePayload(["1"], null, "favorites_by_time_timeline_v2")],
+    });
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: {
+        bookmarks: bookmarkQuery,
+        likes: { id: "likesId", name: "likesQuery", variables: {} },
+      },
+    });
+    const controller = createController({
+      store,
+      backend,
+      bridge,
+      now: () => 9000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+    });
+    await controller.init();
+    await controller.ingestPayload(timelinePayload(["8"], null));
+    await controller.sync();
+    const post8 = store.getSnapshot().posts.find((post) => post.id === "8");
+    expect(post8?.sources.bookmarks?.removedAt).toBeNull();
+
+    // A later complete sync can mark it removed once the embedded page is no longer current.
+    await controller.sync();
+    const post8Later = store.getSnapshot().posts.find((post) => post.id === "8");
+    expect(post8Later?.sources.bookmarks?.removedAt).toBe(9000);
+    controller.dispose();
+  });
+
+  test("failed fetch reports an error and never marks posts removed", async () => {
     const seed = { posts: [archived(tweet("1"))] };
     const { backend, calls } = fakeBackend(seed);
     const bridge: SyncBridge = {
@@ -247,7 +307,7 @@ describe("archive controller", () => {
     };
     const store = createAppStore({
       ...initialState("/i/history"),
-      queries: { bookmarks: { id: "bmId", name: "BookmarkTimeline", variables: {} } },
+      queries: { bookmarks: bookmarkQuery },
     });
     const controller = createController({
       store,
@@ -269,6 +329,92 @@ describe("archive controller", () => {
     controller.dispose();
   });
 
+  test("an exception while merging records the failure instead of leaving a previous success", async () => {
+    const seed = {
+      posts: [archived(tweet("1"))],
+      meta: {
+        bookmarks: { lastAttemptAt: 10, lastSuccessAt: 10, complete: true, lastError: null },
+        likes: { lastAttemptAt: 10, lastSuccessAt: 10, complete: true, lastError: null },
+      },
+    };
+    const { backend, readMeta } = fakeBackend(seed);
+    const failing: ArchiveBackend = {
+      ...backend,
+      merge: async (source, incoming, now) => {
+        if (source === "bookmarks") throw new Error("IndexedDB write failed");
+        return backend.merge(source, incoming, now);
+      },
+    };
+    const { bridge } = fakeBridge({
+      "BookmarkTimeline:first": [timelinePayload(["1"], null)],
+      "likesQuery:first": [timelinePayload(["1"], null, "favorites_by_time_timeline_v2")],
+    });
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: {
+        bookmarks: bookmarkQuery,
+        likes: { id: "likesId", name: "likesQuery", variables: {} },
+      },
+    });
+    const controller = createController({
+      store,
+      backend: failing,
+      bridge,
+      now: () => 3000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+    });
+    await controller.init();
+    await controller.sync();
+    const state = store.getSnapshot();
+    expect(state.syncMeta?.bookmarks).toEqual({
+      lastAttemptAt: 3000,
+      lastSuccessAt: 10,
+      complete: false,
+      lastError: "IndexedDB write failed",
+    });
+    expect(readMeta().bookmarks.complete).toBe(false);
+    expect(state.toast).toMatchObject({ kind: "error", message: "IndexedDB write failed" });
+    controller.dispose();
+  });
+
+  test("cancelling during a run stops without marking removals", async () => {
+    const seed = { posts: [archived(tweet("1")), archived(tweet("9"))] };
+    const { backend, calls } = fakeBackend(seed);
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: { bookmarks: bookmarkQuery },
+    });
+    let active: ArchiveController;
+    const cancellingBridge: SyncBridge = {
+      fetchPage: async () => {
+        active.cancelSync();
+        return { ok: true, payload: timelinePayload(["1"], "c2") };
+      },
+      fetchRoute: async () => ({
+        ok: true,
+        queries: { likes: { id: "likesId", name: "likesQuery", variables: {} } },
+        payloads: [],
+      }),
+    };
+    active = createController({
+      store,
+      backend,
+      bridge: cancellingBridge,
+      now: () => 4000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+    });
+    await active.init();
+    await active.sync();
+    const state = store.getSnapshot();
+    expect(state.syncMeta?.bookmarks.complete).toBe(false);
+    expect(state.syncMeta?.bookmarks.lastError).toBeNull();
+    expect(calls.some((call) => call.startsWith("markRemoved"))).toBe(false);
+    expect(state.toast).toMatchObject({ kind: "info", message: "Sync stopped" });
+    active.dispose();
+  });
+
   test("auto-sync runs only when the archive is missing or stale", async () => {
     const seed = {
       posts: [archived(tweet("1"))],
@@ -282,7 +428,7 @@ describe("archive controller", () => {
     const fresh = createAppStore({
       ...initialState("/i/history"),
       queries: {
-        bookmarks: { id: "bmId", name: "BookmarkTimeline", variables: {} },
+        bookmarks: bookmarkQuery,
         likes: { id: "likesId", name: "likesQuery", variables: {} },
       },
     });
@@ -305,7 +451,7 @@ describe("archive controller", () => {
     const stale = createAppStore({
       ...initialState("/i/history"),
       queries: {
-        bookmarks: { id: "bmId", name: "BookmarkTimeline", variables: { cursor: null } },
+        bookmarks: bookmarkQuery,
         likes: { id: "likesId", name: "likesQuery", variables: { cursor: null } },
       },
     });
@@ -358,6 +504,7 @@ describe("archive controller", () => {
     expect(created).toMatchObject({
       id: "cat-id1",
       name: "Design",
+      color: "violet",
       keywords: ["design"],
       authors: ["someone"],
       domains: ["github.com"],
@@ -380,12 +527,41 @@ describe("archive controller", () => {
       name: "Design & UI",
       color: "sky",
     });
-    expect(calls.filter((call) => call === "saveCategories").length).toBe(2);
+    expect(calls.filter((call) => call.startsWith("upsertCategory")).length).toBe(2);
 
     controller.setQuery({ category: created.id });
     await controller.deleteCategory(created.id);
     expect(store.getSnapshot().categories).toEqual([]);
     expect(store.getSnapshot().query.category).toBe("all");
+    expect(calls).toContain("deleteCategory:cat-id1");
+    controller.dispose();
+  });
+
+  test("a failed category save keeps the dialog open and reports the error", async () => {
+    const { backend } = fakeBackend({ posts: [archived(tweet("1"))] });
+    const failing: ArchiveBackend = {
+      ...backend,
+      upsertCategory: async () => {
+        throw new Error("storage unavailable");
+      },
+    };
+    const store = createAppStore({ ...initialState("/i/history") });
+    const controller = createController({ store, backend: failing, autoSync: false });
+    await controller.init();
+    controller.openCategoryDialog();
+    await controller.saveCategory({
+      name: "Design",
+      color: "rose",
+      keywords: [],
+      authors: [],
+      domains: [],
+    });
+    expect(store.getSnapshot().dialog).not.toBeNull();
+    expect(store.getSnapshot().categories).toEqual([]);
+    expect(store.getSnapshot().toast).toMatchObject({
+      kind: "error",
+      message: "storage unavailable",
+    });
     controller.dispose();
   });
 
@@ -417,7 +593,7 @@ describe("archive controller", () => {
     controller.dispose();
   });
 
-  test("manual toggles persist optimistically and roll back on failure", async () => {
+  test("manual toggles persist through the backend and report failures without corrupting state", async () => {
     const { backend } = fakeBackend({ posts: [archived(tweet("1"))] });
     const store = createAppStore({ ...initialState("/i/history") });
     const controller = createController({ store, backend, now: () => 1, autoSync: false });
@@ -447,7 +623,7 @@ describe("archive controller", () => {
 
     const failing: ArchiveBackend = {
       ...backend,
-      setCategories: async () => {
+      toggleCategory: async () => {
         throw new Error("write failed");
       },
     };
@@ -521,24 +697,46 @@ describe("archive controller", () => {
     controller.showAllPosts();
     controller.dispose();
   });
+
+  test("notifies other tabs after persisted post changes", async () => {
+    const { backend } = fakeBackend({ posts: [archived(tweet("1"))] });
+    const store = createAppStore({ ...initialState("/i/history") });
+    let signals = 0;
+    const controller = createController({
+      store,
+      backend,
+      autoSync: false,
+      onPostsChanged: () => (signals += 1),
+    });
+    await controller.init();
+    await controller.ingestPayload(timelinePayload(["2"], null));
+    expect(signals).toBe(1);
+    await controller.togglePostCategory("2", "cat-x", true);
+    expect(signals).toBe(2);
+    controller.dispose();
+  });
 });
 
 describe("format helpers", () => {
-  test("formats post timestamps compactly", () => {
+  test("formats post timestamps compactly and guards invalid dates", () => {
     const now = 1_700_000_000_000;
     expect(formatPostTime(now - 30_000, now)).toBe("30s");
     expect(formatPostTime(now - 5 * 60_000, now)).toBe("5m");
     expect(formatPostTime(now - 3 * 3_600_000, now)).toBe("3h");
     expect(formatPostTime(now - 2 * 86_400_000, now)).toBe("2d");
     expect(formatPostTime(0, now)).toBe("Unknown");
+    expect(formatPostTime(1e16, now)).toBe("Unknown");
     expect(
       formatPostTime(new Date(2024, 0, 5).getTime(), new Date(2026, 5, 1).getTime()),
     ).toContain("2024");
+    expect(toIsoDate(1e16)).toBeUndefined();
+    expect(toIsoDate(0)).toBe("1970-01-01T00:00:00.000Z");
   });
 
   test("formats sync time, durations and compact counts", () => {
     const now = 1_700_000_000_000;
     expect(formatSyncedAt(null, now)).toBe("Not synced yet");
+    expect(formatSyncedAt(1e16, now)).toBe("Not synced yet");
     expect(formatSyncedAt(now - 10_000, now)).toBe("Synced just now");
     expect(formatSyncedAt(now - 5 * 60_000, now)).toBe("Synced 5m ago");
     expect(formatSyncedAt(now - 2 * 3_600_000, now)).toBe("Synced 2h ago");
@@ -546,5 +744,10 @@ describe("format helpers", () => {
     expect(formatDuration(null)).toBe("");
     expect(formatCompact(1200)).toBe("1.2K");
     expect(formatCompact(null)).toBe("0");
+  });
+
+  test("encodes handle and post id in X URLs", () => {
+    expect(xProfileUrl("evil/../../x")).toBe("https://x.com/evil%2F..%2F..%2Fx");
+    expect(xPostUrl("a b", "1?x=2")).toBe("https://x.com/a%20b/status/1%3Fx%3D2");
   });
 });

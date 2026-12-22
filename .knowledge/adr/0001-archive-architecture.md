@@ -77,3 +77,35 @@ never store credentials, add a backend, or depend on page CSS.
   fits behind the same archive/merge seam.
 - No backend or account means no cross-device sync; the extension is intentionally
   local to one Chrome profile.
+
+## Amendment after adversarial review (2026-12-23)
+
+The first implementation passed its own tests but four independent reviews proved
+failures that would lose data or falsely remove posts. The following changes were made
+without altering the architecture above:
+
+- **Completion is strict.** `parseTimelinePayload` reports whether it recognised a
+  timeline and whether the page had any timeline entries (tombstones included). A sync
+  never starts from a non-null cursor, never treats an unrecognised response or wrong
+  source as complete, treats cursor cycles with entries as failures, and keeps paging
+  through tombstone-only or empty pages while a fresh bottom cursor exists.
+- **One transaction per mutation.** `merge`, `markRemoved` and `toggleCategory` read
+  and write inside a single IndexedDB `readwrite` transaction using request-callback
+  chaining. A failed `open()` is no longer cached.
+- **Background owns category writes.** Categories are upserted/deleted individually and
+  post category toggles are atomic deltas in the background service, which serializes
+  all archive requests. Content subscribes to `chrome.storage` changes and a
+  `BroadcastChannel` signal (not payloads) to refresh other tabs.
+- **Identity and failure metadata.** An exception during a source sync records that
+  source `complete: false` with `lastError`; cancellations do the same without an error.
+  Embedded first-page ids count as seen for the source's first complete sync.
+- **Content preservation and parsing.** A tombstoned quoted post keeps its archived
+  copy; entity indices are converted from code points to UTF-16 before slicing; HTML
+  entities are decoded once; only `http`/`https` URLs are kept; createdAt is bounded to
+  the JS Date range; the seroval reader skips strings/comments when finding the router
+  and tolerates valid JS quote escapes and invalid unicode escapes.
+- **Inputs and UI edges.** Runtime validation checks the full `PostContent` and
+  `Category` shapes. `Enter` on a control is left alone; clicks inside a popover do not
+  act on the card; Escape in search only clears; Cmd/Ctrl+K closes a dialog and focuses
+  search; the sidebar shows a failed first sync; a rejected category upsert keeps the
+  dialog open.

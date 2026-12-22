@@ -378,3 +378,177 @@ describe("parseTimelinePayload", () => {
     ]);
   });
 });
+
+describe("parser hardening", () => {
+  test("converts X code-point indices with emoji before media and URL entities", () => {
+    const beforeMedia = "🚀🔥 Check this out ";
+    const raw = `${beforeMedia}https://t.co/media1234`;
+    const mediaStart = Array.from(beforeMedia).length;
+    const mediaEnd = Array.from(raw).length;
+    const post = parseTweetResult(
+      tweet({
+        rest_id: "301",
+        details: { full_text: raw, created_at_ms: 1_700_000_000_000 },
+        media_entities2: [
+          {
+            type: "photo",
+            id_str: "m-emoji",
+            media_url_https: "https://pbs.twimg.com/media/ok.jpg",
+            indices: [mediaStart, mediaEnd],
+          },
+        ],
+      }),
+    );
+    expect(post?.text).toBe("🚀🔥 Check this out");
+
+    const rawLink = "🚀 read https://t.co/link now";
+    const linkStart = Array.from("🚀 read ").length;
+    const linkEnd = linkStart + Array.from("https://t.co/link").length;
+    const linked = parseTweetResult(
+      tweet({
+        rest_id: "302",
+        details: { full_text: rawLink, created_at_ms: 1_700_000_000_000 },
+        url_entities: [
+          {
+            url: "https://t.co/link",
+            expanded_url: "https://example.com/story",
+            display_url: "example.com/story",
+            indices: [linkStart, linkEnd],
+          },
+        ],
+      }),
+    );
+    expect(linked?.text).toBe("🚀 read https://example.com/story now");
+    expect(linked?.links).toEqual([
+      {
+        url: "https://example.com/story",
+        display: "example.com/story",
+        short: "https://t.co/link",
+      },
+    ]);
+  });
+
+  test("decodes HTML entities once after applying entity positions", () => {
+    const post = parseTweetResult(
+      tweet({
+        details: {
+          full_text: "R&amp;D &lt;3 &quot;quotes&quot; &amp;lt; kept",
+          created_at_ms: 1_700_000_000_000,
+        },
+      }),
+    );
+    expect(post?.text).toBe('R&D <3 "quotes" &lt; kept');
+  });
+
+  test("rejects non-http URL schemes in avatars, media and links", () => {
+    const post = parseTweetResult(
+      tweet({
+        core: {
+          user_results: {
+            result: {
+              rest_id: "u-bad",
+              core: { name: "Bad", screen_name: "bad" },
+              avatar: { image_url: "javascript:alert(1)" },
+            },
+          },
+        },
+        media_entities2: [
+          {
+            type: "photo",
+            id_str: "bad-media",
+            media_url_https: "data:image/svg+xml,<svg/>",
+          },
+          {
+            type: "video",
+            id_str: "ok-video",
+            media_url_https: "https://pbs.twimg.com/poster.jpg",
+            video_info: {
+              variants: [
+                { content_type: "video/mp4", bitrate: 1, url: "javascript:alert(2)" },
+                { content_type: "video/mp4", bitrate: 2, url: "https://video.twimg.com/ok.mp4" },
+              ],
+            },
+          },
+        ],
+        url_entities: [
+          {
+            url: "https://t.co/bad",
+            expanded_url: "javascript:alert(1)",
+            display_url: "bad",
+          },
+          {
+            url: "https://t.co/good",
+            expanded_url: "https://example.com/good",
+            display_url: "example.com/good",
+          },
+        ],
+      }),
+    );
+    expect(post?.author.avatarUrl).toBeNull();
+    expect(post?.media.map((item) => item.id)).toEqual(["ok-video"]);
+    expect(post?.media[0].videoUrl).toBe("https://video.twimg.com/ok.mp4");
+    expect(post?.links.map((link) => link.url)).toEqual(["https://example.com/good"]);
+  });
+
+  test("falls back to snowflake time when created_at_ms is out of Date range", () => {
+    const post = parseTweetResult(
+      tweet({ rest_id: "100", details: { full_text: "Still valid", created_at_ms: 1e16 } }),
+    );
+    expect(post?.createdAt).toBe(1_288_834_974_657);
+  });
+
+  test("supports legacy quote-tweets, top-level verification and null timelines", () => {
+    const quoted = tweet({ rest_id: "401", details: { full_text: "Legacy quote" } });
+    const post = parseTweetResult(
+      tweet({
+        rest_id: "400",
+        details: { full_text: "", created_at_ms: 1_700_000_000_000 },
+        quoted_status_result: { result: quoted },
+      }),
+    );
+    expect(post?.quoted?.text).toBe("Legacy quote");
+    expect(post?.quoted?.id).toBe("401");
+
+    const verified = parseTweetResult(
+      tweet({
+        core: {
+          user_results: {
+            result: {
+              rest_id: "u-old",
+              is_blue_verified: true,
+              legacy: {
+                name: "Old User",
+                screen_name: "olduser",
+              },
+            },
+          },
+        },
+      }),
+    );
+    expect(verified?.author.verified).toBe(true);
+    expect(timelineSource({ data: { bookmark_timeline_v2: null } })).toBeNull();
+    expect(timelineSource({ data: { whatever: true } })).toBeNull();
+  });
+
+  test("reports unrecognized timelines and counts tombstones as entries", () => {
+    const unknown = parseTimelinePayload({ data: { something: { instructions: "nope" } } });
+    expect(unknown).toEqual({ tweets: [], cursor: null, recognized: false, hasEntries: false });
+
+    const tomb = parseTimelinePayload(
+      pageWith([
+        {
+          entry_id: "tomb",
+          content: {
+            __typename: "TimelineTimelineItem",
+            itemContent: { tweet_results: { result: { __typename: "TweetTombstone" } } },
+          },
+        },
+        {
+          entry_id: "cursor",
+          content: { __typename: "TimelineTimelineCursor", cursor_type: "Bottom", value: "c2" },
+        },
+      ]),
+    );
+    expect(tomb).toMatchObject({ tweets: [], cursor: "c2", recognized: true, hasEntries: true });
+  });
+});

@@ -103,6 +103,34 @@ describe("archive merging", () => {
     expect(merged[1].firstSeenAt).toBe(2000);
   });
 
+  test("keeps an archived quoted post when a later sync no longer returns it", () => {
+    const withQuote = content({
+      quoted: {
+        id: "q1",
+        author: { id: "u2", name: "Grace", handle: "grace", avatarUrl: null, verified: false },
+        text: "Hello 9",
+        createdAt: 123,
+        media: [],
+        links: [],
+      },
+    });
+    const first = mergePost(undefined, withQuote, "bookmarks", 1000);
+    expect(first.quoted?.text).toBe("Hello 9");
+    const syncedWithoutQuote = mergePost(
+      first,
+      content({ text: "Hello", quoted: null }),
+      "bookmarks",
+      2000,
+    );
+    expect(syncedWithoutQuote.quoted?.text).toBe("Hello 9");
+    expect(syncedWithoutQuote.quoted?.id).toBe("q1");
+    expect(syncedWithoutQuote.sources.bookmarks).toEqual({
+      firstSeenAt: 1000,
+      lastSeenAt: 2000,
+      removedAt: null,
+    });
+  });
+
   test("sameContent distinguishes content changes", () => {
     const a: Post = mergePost(undefined, content(), "bookmarks", 1000);
     const b = { ...a, text: "Different" };

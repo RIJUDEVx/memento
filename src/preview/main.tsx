@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 
 import App from "@/components/App";
 import { createAppStore, initialState } from "@/lib/app-store";
+import { setCategory } from "@/lib/categorize";
 import { type ArchiveBackend, createController } from "@/lib/controller";
 import { installShortcuts } from "@/lib/shortcuts";
 import type { Category, Post, SyncMeta } from "@/lib/types";
@@ -21,22 +22,27 @@ const backend: ArchiveBackend = {
   allPosts: async () => posts,
   merge: async () => [],
   markRemoved: async () => [],
-  setCategories: async (postId, manualCategories, hiddenCategories) => {
+  toggleCategory: async (postId, categoryId, assigned) => {
     const index = posts.findIndex((post) => post.id === postId);
     if (index < 0) throw new Error("That post is no longer in the archive");
     const updated: Post = {
-      ...posts[index],
-      manualCategories: [...new Set(manualCategories)],
-      hiddenCategories: [...new Set(hiddenCategories)],
+      ...setCategory(posts[index], categoryId, assigned),
       updatedAt: Date.now(),
     };
     posts = posts.map((post, i) => (i === index ? updated : post));
     return [updated];
   },
-  loadCategories: async () => categories,
-  saveCategories: async (next) => {
-    categories = [...next];
+  upsertCategory: async (category) => {
+    categories = categories.some((item) => item.id === category.id)
+      ? categories.map((item) => (item.id === category.id ? category : item))
+      : [...categories, category];
+    return [...categories];
   },
+  deleteCategory: async (id) => {
+    categories = categories.filter((item) => item.id !== id);
+    return [...categories];
+  },
+  loadCategories: async () => categories,
   loadSyncMeta: async () => meta,
   saveSyncMeta: async (next) => {
     meta = { ...next };

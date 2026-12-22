@@ -66,3 +66,27 @@ describe("X TSR streams", () => {
     expect(inspection.payloads).toEqual([payload]);
   });
 });
+
+describe("reader hardening", () => {
+  test("decodes escaped single quotes inside double-quoted JS strings", () => {
+    const payload = { data: { bookmark_timeline_v2: { note: "It's fine" } } };
+    const literal = JSON.stringify(JSON.stringify(payload)).replace("It's", "It\\'s");
+    expect(extractGraphqlPayloads([`value:${literal}`])).toEqual([payload]);
+  });
+
+  test("does not throw on an out-of-range unicode escape", () => {
+    const script = 'value:"{\\"data\\":{\\"x\\":\\"\\u{110000}\\"}}"';
+    const payloads = extractGraphqlPayloads([script]);
+    expect(payloads.length).toBe(1);
+  });
+
+  test("$R=> inside string data never poisons the router or descriptors", () => {
+    const router = `$_TSR.router=($R=>$R[0]={matches:[{bookmarksQuery:{id:"goodId",name:"BookmarkTimeline",variables:{}}}]})($R["tsr"]);`;
+    const poisoned = `const note = "$R=>$R[0]={matches:[{bookmarksQuery:{id:\\"POISONED\\",name:\\"BookmarkTimeline\\"}}]}";`;
+    const routerWithText = `$_TSR.router=($R=>$R[0]={matches:[{bookmarksQuery:{id:"goodId",name:"BookmarkTimeline",variables:{}}, tweet:"$R=>$R[0]={id:'POISONED'}"}]})($R["tsr"]);`;
+    for (const scripts of [[router, poisoned], [routerWithText], [poisoned, router]]) {
+      const queries = extractQueries(parseTsrStream(scripts));
+      expect(queries.bookmarks?.id).toBe("goodId");
+    }
+  });
+});

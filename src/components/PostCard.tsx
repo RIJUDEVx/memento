@@ -6,11 +6,28 @@ import MediaGrid from "@/components/MediaGrid";
 import PostCategoryMenu from "@/components/PostCategoryMenu";
 import RichText from "@/components/RichText";
 import { type DerivedPost, isRemoved } from "@/lib/categorize";
-import { formatCompact, formatFullDate, formatPostTime, xPostUrl, xProfileUrl } from "@/lib/format";
+import {
+  formatCompact,
+  formatFullDate,
+  formatPostTime,
+  toIsoDate,
+  xPostUrl,
+  xProfileUrl,
+} from "@/lib/format";
 import { type MediaItem, type QuotedPost, SOURCE_IDS, type SourceId } from "@/lib/types";
 
 function stop(event: { stopPropagation(): void }): void {
   event.stopPropagation();
+}
+
+/** Clicks that start on a control or inside the category popover belong to it. */
+function isOwnControl(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      "button, a[href], input, label, select, textarea, summary, .ui-popover, .cat-popover, [data-slot='popover-content']",
+    ),
+  );
 }
 
 function QuotedCard({ quoted }: { quoted: QuotedPost }) {
@@ -104,10 +121,14 @@ export default function PostCard({
       ref={cardRef}
       className={`post-card ${selected ? "is-selected" : ""}`}
       aria-label={`Post by ${post.author.name}`}
-      onClick={() => controller.selectPost(selected ? null : post.id)}
-      onDoubleClick={() =>
-        window.open(xPostUrl(post.author.handle, post.id), "_blank", "noopener,noreferrer")
-      }
+      onClick={(event) => {
+        if (isOwnControl(event.target)) return;
+        controller.selectPost(selected ? null : post.id);
+      }}
+      onDoubleClick={(event) => {
+        if (isOwnControl(event.target)) return;
+        window.open(xPostUrl(post.author.handle, post.id), "_blank", "noopener,noreferrer");
+      }}
     >
       <header className="post-head">
         <a
@@ -141,10 +162,7 @@ export default function PostCard({
             ) : null}
             <span className="author-handle">@{post.author.handle}</span>
             <span className="dot-sep">·</span>
-            <time
-              dateTime={new Date(post.createdAt).toISOString()}
-              title={formatFullDate(post.createdAt)}
-            >
+            <time dateTime={toIsoDate(post.createdAt)} title={formatFullDate(post.createdAt)}>
               {formatPostTime(post.createdAt)}
             </time>
           </div>

@@ -49,15 +49,29 @@ When a rule here disagrees with the toolchain, the toolchain wins and the doc is
 ## Data and state
 
 - **IndexedDB** (`archive-db.ts`) holds posts on the extension origin. Never open it
-  from a content script or page context.
+  from a content script or page context. Every mutation (`merge`, `markRemoved`,
+  `toggleCategory`) reads and writes inside one readwrite transaction; do not split a
+  read and a later write across transactions.
 - **`chrome.storage.local`** holds categories (`memento:categories`) and sync metadata
-  (`memento:sync`), always coerced on read (`storage.ts`).
+  (`memento:sync`), always coerced on read (`storage.ts`). Category changes are sent to
+  the background as single upserts/deletes on the serialized archive service; tabs do
+  not write the whole category array from local memory. Per-post category changes are
+  deltas (`assigned: boolean`), applied atomically against the latest stored post.
+- **Cross-tab updates.** Content subscribes to storage changes and to the
+  `BroadcastChannel("memento-tabs")` `posts-changed` signal, then refreshes from the
+  background; the channel carries notifications, not trusted data.
 - `controller.ts` is the single place that orchestrates sync, category edits, query
   state, selection, dialogs and toasts. Components call controller methods and read
   `appStore`. `createController` takes its backend and bridge as arguments so tests and
-  the preview can substitute in-memory adapters.
-- Sync logic in `sync.ts` is pure with respect to its injected `fetchPage`; removal is
-  only requested after `result.complete` is true.
+  the preview can substitute in-memory adapters. Every per-source sync attempt and
+  exception records its own `complete: false` + `lastError`, even when an error is
+  thrown mid-run.
+- Sync logic in `sync.ts` is pure with respect to its injected `fetchPage`. A run is
+  complete only after a recognized timeline for the requested source reaches a
+  terminal cursor; unknown shapes, wrong-list payloads, cursor cycles and unrecognised
+  responses return `complete: false`. Removal is only requested after `result.complete`
+  is true, and ids from the embedded first page count as seen for the first complete
+  sync of a source.
 - Category rules are evaluated live by `categorize.ts`. Do not cache effective
   categories in storage; only manual/hidden ids are persisted per post.
 

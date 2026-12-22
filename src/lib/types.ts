@@ -184,4 +184,8 @@ export const IDLE_SYNC_PROGRESS: SyncProgress = {
 export interface TimelinePage {
   tweets: PostContent[];
   cursor: string | null;
+  /** False when the payload did not contain a recognizable timeline at all. */
+  recognized: boolean;
+  /** True when the page contained timeline entries (including tombstones), not just cursors. */
+  hasEntries: boolean;
 }

@@ -173,6 +173,11 @@ export default function CategoryDialog({ dialog }: { dialog: CategoryDialogState
                   Matches <strong>{matchCount}</strong> of {posts.length} archived{" "}
                   {posts.length === 1 ? "post" : "posts"} right now.
                 </>
+              ) : editing ? (
+                <>
+                  No rules — posts join by hand. Currently assigned to <strong>{matchCount}</strong>{" "}
+                  of {posts.length} archived {posts.length === 1 ? "post" : "posts"}.
+                </>
               ) : (
                 <>
                   No rules yet — add a keyword, author or domain to auto-sort, or assign posts by

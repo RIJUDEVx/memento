@@ -6,7 +6,6 @@ import {
   cleanList,
   derivePosts,
   selectDerived,
-  setCategory,
 } from "./categorize";
 import { describeSyncError, syncSource } from "./sync";
 import { parseTimelinePayload, timelineSource } from "./timeline";
@@ -29,13 +28,10 @@ export interface ArchiveBackend {
   allPosts(): Promise<Post[]>;
   merge(source: SourceId, tweets: readonly PostContent[], now: number): Promise<Post[]>;
   markRemoved(source: SourceId, seenIds: readonly string[], now: number): Promise<Post[]>;
-  setCategories(
-    postId: string,
-    manualCategories: readonly string[],
-    hiddenCategories: readonly string[],
-  ): Promise<Post[]>;
+  toggleCategory(postId: string, categoryId: string, assigned: boolean): Promise<Post[]>;
+  upsertCategory(category: Category): Promise<Category[]>;
+  deleteCategory(id: string): Promise<Category[]>;
   loadCategories(): Promise<Category[]>;
-  saveCategories(categories: readonly Category[]): Promise<void>;
   loadSyncMeta(): Promise<SyncMeta>;
   saveSyncMeta(meta: SyncMeta): Promise<void>;
 }
@@ -64,6 +60,8 @@ export interface ControllerOptions {
   syncDelayMs?: number;
   openExternal?: (url: string) => void;
   newId?: () => string;
+  /** Called after persisted post changes so other tabs can refresh. */
+  onPostsChanged?: () => void;
 }
 
 export interface ArchiveController {
@@ -106,7 +104,7 @@ function defaultId(): string {
 }
 
 export function postUrl(post: Pick<Post, "id" | "author">): string {
-  return `https://x.com/${post.author.handle}/status/${post.id}`;
+  return `https://x.com/${encodeURIComponent(post.author.handle)}/status/${encodeURIComponent(post.id)}`;
 }
 
 export function createController(options: ControllerOptions): ArchiveController {
@@ -124,6 +122,15 @@ export function createController(options: ControllerOptions): ArchiveController 
   let toastSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
+  const embeddedSeenIds: Partial<Record<SourceId, Set<string>>> = {};
+
+  const notifyPostsChanged = () => {
+    try {
+      options.onPostsChanged?.();
+    } catch {
+      // Another tab's refresh signal is best effort.
+    }
+  };
 
   const showToast = (kind: "info" | "success" | "error", message: string, duration = 3500) => {
     toastSeq += 1;
@@ -149,9 +156,13 @@ export function createController(options: ControllerOptions): ArchiveController 
     if (!source) return;
     const { tweets } = parseTimelinePayload(payload);
     if (tweets.length === 0) return;
+    const embedded = embeddedSeenIds[source] ?? new Set<string>();
+    for (const tweet of tweets) embedded.add(tweet.id);
+    embeddedSeenIds[source] = embedded;
     try {
       const merged = await backend.merge(source, tweets, now());
       store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
+      notifyPostsChanged();
     } catch {
       // Initial page data is best effort; sync reports its own errors.
     }
@@ -189,6 +200,7 @@ export function createController(options: ControllerOptions): ArchiveController 
     let meta = cloneSyncMeta(initial.syncMeta ?? EMPTY_SYNC_META);
     const errors: string[] = [];
     let syncedAny = false;
+    let cancelled = false;
 
     store.update({
       progress: { running: true, source: null, page: 0, found: 0, message: "Starting sync…" },
@@ -196,93 +208,144 @@ export function createController(options: ControllerOptions): ArchiveController 
 
     try {
       for (const source of SOURCE_IDS) {
-        if (signal.aborted) break;
+        if (signal.aborted) {
+          cancelled = true;
+          break;
+        }
         const label = source === "bookmarks" ? "Bookmarks" : "Likes";
+        let attemptAt: number | null = null;
         store.update({
           progress: { running: true, source, page: 0, found: 0, message: `Syncing ${label}…` },
         });
-        const query = await ensureQuery(source);
-        if (signal.aborted) break;
-        if (!query) {
-          const message = `Could not reach X's ${label} list. Reload x.com and try again.`;
-          errors.push(message);
+
+        try {
+          const query = await ensureQuery(source);
+          if (signal.aborted) {
+            cancelled = true;
+            break;
+          }
+          if (!query) {
+            const message = `Could not reach X's ${label} list. Reload x.com and try again.`;
+            errors.push(message);
+            meta = {
+              ...meta,
+              [source]: {
+                ...meta[source],
+                lastAttemptAt: now(),
+                complete: false,
+                lastError: message,
+              },
+            };
+            await backend.saveSyncMeta(meta);
+            store.update({ syncMeta: meta });
+            continue;
+          }
+
+          attemptAt = now();
           meta = {
             ...meta,
-            [source]: { ...meta[source], lastAttemptAt: now(), lastError: message },
+            [source]: { ...meta[source], lastAttemptAt: attemptAt, lastError: null },
           };
           await backend.saveSyncMeta(meta);
           store.update({ syncMeta: meta });
-          continue;
-        }
 
-        const attemptAt = now();
-        meta = {
-          ...meta,
-          [source]: { ...meta[source], lastAttemptAt: attemptAt, lastError: null },
-        };
-        await backend.saveSyncMeta(meta);
-        store.update({ syncMeta: meta });
-
-        const result = await syncSource({
-          source,
-          query,
-          signal,
-          delayMs: options.syncDelayMs ?? 350,
-          sleep: options.sleep,
-          fetchPage: (request) =>
-            bridge.fetchPage({ id: query.id, name: query.name, variables: request.variables }),
-          onPage: async (tweets) => {
-            const merged = await backend.merge(source, tweets, now());
-            store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
-          },
-          onProgress: ({ page, found }) => {
-            const current = store.getSnapshot().progress;
-            if (!current.running) return;
-            store.update({ progress: { ...current, page, found } });
-          },
-        });
-
-        if (signal.aborted) break;
-
-        if (result.ok && result.complete) {
-          const finishedAt = now();
-          const removed = await backend.markRemoved(source, result.seenIds, finishedAt);
-          store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
-          meta = {
-            ...meta,
-            [source]: {
-              lastAttemptAt: attemptAt,
-              lastSuccessAt: finishedAt,
-              complete: true,
-              lastError: null,
+          const result = await syncSource({
+            source,
+            query,
+            signal,
+            delayMs: options.syncDelayMs ?? 350,
+            sleep: options.sleep,
+            fetchPage: (request) =>
+              bridge.fetchPage({ id: query.id, name: query.name, variables: request.variables }),
+            onPage: async (tweets) => {
+              const merged = await backend.merge(source, tweets, now());
+              store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
+              notifyPostsChanged();
             },
-          };
-          syncedAny = true;
-        } else {
-          const message = describeSyncError(result.status, result.error ?? "Sync failed");
+            onProgress: ({ page, found }) => {
+              const current = store.getSnapshot().progress;
+              if (!current.running) return;
+              store.update({ progress: { ...current, page, found } });
+            },
+          });
+
+          if (signal.aborted || result.error === "Sync cancelled") {
+            cancelled = true;
+            meta = {
+              ...meta,
+              [source]: {
+                ...meta[source],
+                lastAttemptAt: attemptAt,
+                complete: false,
+                lastError: null,
+              },
+            };
+            await backend.saveSyncMeta(meta);
+            store.update({ syncMeta: meta });
+            break;
+          }
+
+          if (result.ok && result.complete) {
+            const finishedAt = now();
+            const seen = new Set(result.seenIds);
+            const embedded = embeddedSeenIds[source];
+            if (embedded) for (const id of embedded) seen.add(id);
+            const removed = await backend.markRemoved(source, [...seen], finishedAt);
+            store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
+            notifyPostsChanged();
+            delete embeddedSeenIds[source];
+            meta = {
+              ...meta,
+              [source]: {
+                lastAttemptAt: attemptAt,
+                lastSuccessAt: finishedAt,
+                complete: true,
+                lastError: null,
+              },
+            };
+            syncedAny = true;
+          } else {
+            const message = describeSyncError(result.status, result.error ?? "Sync failed");
+            errors.push(message);
+            meta = {
+              ...meta,
+              [source]: {
+                ...meta[source],
+                lastAttemptAt: attemptAt,
+                complete: false,
+                lastError: message,
+              },
+            };
+          }
+          await backend.saveSyncMeta(meta);
+          store.update({ syncMeta: meta });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Sync failed";
           errors.push(message);
           meta = {
             ...meta,
             [source]: {
               ...meta[source],
-              lastAttemptAt: attemptAt,
+              lastAttemptAt: attemptAt ?? now(),
               complete: false,
               lastError: message,
             },
           };
+          try {
+            await backend.saveSyncMeta(meta);
+          } catch {
+            // Keep the in-memory failure visible even if storage is unavailable.
+          }
+          store.update({ syncMeta: meta });
         }
-        await backend.saveSyncMeta(meta);
-        store.update({ syncMeta: meta });
       }
-    } catch (error) {
-      errors.push(error instanceof Error ? error.message : "Sync failed");
     } finally {
       syncSignal = null;
       if (!disposed) store.update({ progress: IDLE_SYNC_PROGRESS });
     }
 
     if (disposed) return;
-    if (signal.aborted) {
+    if (cancelled || signal.aborted) {
       showToast("info", "Sync stopped", 2500);
       return;
     }
@@ -394,60 +457,50 @@ export function createController(options: ControllerOptions): ArchiveController 
       const authors = cleanList(input.authors.map(cleanAuthorTerm));
       const domains = cleanList(input.domains.map(cleanDomainTerm));
       const editing = dialog?.editing ?? null;
-      let category: Category;
-      let categories: Category[];
-      if (editing) {
-        category = { ...editing, name, color, keywords, authors, domains };
-        categories = state.categories.map((item) => (item.id === editing.id ? category : item));
-      } else {
-        category = {
-          id: `cat-${newId()}`,
-          name,
-          color,
-          keywords,
-          authors,
-          domains,
-          createdAt: now(),
-        };
-        categories = [...state.categories, category];
+      const base: Category = editing ?? {
+        id: `cat-${newId()}`,
+        name,
+        color,
+        keywords: [],
+        authors: [],
+        domains: [],
+        createdAt: now(),
+      };
+      const category: Category = { ...base, name, color, keywords, authors, domains };
+      try {
+        const categories = await backend.upsertCategory(category);
+        store.update({ categories, dialog: null });
+        showToast("success", editing ? "Category updated" : `Category “${category.name}” created`);
+        if (dialog?.attachToPostId) {
+          await controller.togglePostCategory(dialog.attachToPostId, category.id, true);
+        }
+      } catch (error) {
+        showToast("error", error instanceof Error ? error.message : "Could not save that category");
       }
-      store.update({ categories, dialog: null });
-      await backend.saveCategories(categories);
-      if (dialog?.attachToPostId) {
-        await controller.togglePostCategory(dialog.attachToPostId, category.id, true);
-      }
-      showToast("success", editing ? "Category updated" : `Category “${category.name}” created`);
     },
 
     async deleteCategory(id) {
       const state = store.getSnapshot();
-      const categories = state.categories.filter((item) => item.id !== id);
-      const query =
-        state.query.category === id ? { ...state.query, category: "all" as const } : state.query;
-      store.update({ categories, dialog: null, query });
-      await backend.saveCategories(categories);
-      showToast("success", "Category deleted");
+      try {
+        const categories = await backend.deleteCategory(id);
+        const query =
+          state.query.category === id ? { ...state.query, category: "all" as const } : state.query;
+        store.update({ categories, dialog: null, query });
+        showToast("success", "Category deleted");
+      } catch (error) {
+        showToast(
+          "error",
+          error instanceof Error ? error.message : "Could not delete that category",
+        );
+      }
     },
 
     async togglePostCategory(postId, categoryId, assigned) {
-      const state = store.getSnapshot();
-      const previous = state.posts.find((post) => post.id === postId);
-      if (!previous) return;
-      const updated = setCategory(previous, categoryId, assigned);
-      store.update((current) => ({
-        posts: current.posts.map((post) => (post.id === postId ? updated : post)),
-      }));
       try {
-        const saved = await backend.setCategories(
-          postId,
-          updated.manualCategories,
-          updated.hiddenCategories,
-        );
+        const saved = await backend.toggleCategory(postId, categoryId, assigned);
         store.update((current) => ({ posts: mergePostLists(current.posts, saved) }));
+        notifyPostsChanged();
       } catch (error) {
-        store.update((current) => ({
-          posts: current.posts.map((post) => (post.id === postId ? previous : post)),
-        }));
         showToast(
           "error",
           error instanceof Error ? error.message : "Could not save that category change",

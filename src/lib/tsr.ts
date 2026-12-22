@@ -394,9 +394,49 @@ class Reader {
   }
 }
 
+function skipTemplate(src: string, start: number): number {
+  let index = start + 1;
+  while (index < src.length) {
+    if (src[index] === "\\") index += 2;
+    else if (src[index] === "`") return index + 1;
+    else index += 1;
+  }
+  return src.length;
+}
+
+/** Find `$R=>` outside string literals and comments. */
+function findArrowStart(text: string, from: number): number {
+  let index = from;
+  while (index < text.length) {
+    const ch = text[index];
+    if (ch === '"' || ch === "'") {
+      const read = readJsString(text, index);
+      index = read ? read.end : text.length;
+      continue;
+    }
+    if (ch === "`") {
+      index = skipTemplate(text, index);
+      continue;
+    }
+    if (ch === "/" && text[index + 1] === "/") {
+      const newline = text.indexOf("\n", index);
+      index = newline < 0 ? text.length : newline;
+      continue;
+    }
+    if (ch === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2);
+      index = end < 0 ? text.length : end + 2;
+      continue;
+    }
+    if (text.startsWith("$R=>", index)) return index;
+    index += 1;
+  }
+  return -1;
+}
+
 /**
  * Read every `$R=>…` body in the stream-part scripts, sharing one reference
- * table across parts. Returns the router state (`$R[0]`), or null.
+ * table across parts. Returns the first router state (`$R[0]`), or null.
  */
 export function parseTsrStream(scripts: readonly string[]): Dict | null {
   const refs = new Map<number, unknown>();
@@ -404,7 +444,7 @@ export function parseTsrStream(scripts: readonly string[]): Dict | null {
   for (const text of scripts) {
     let from = 0;
     for (;;) {
-      const at = text.indexOf("$R=>", from);
+      const at = findArrowStart(text, from);
       if (at < 0) break;
       const reader = new Reader(text, refs);
       reader.pos = at + 4;
@@ -413,8 +453,9 @@ export function parseTsrStream(scripts: readonly string[]): Dict | null {
       from = Math.max(reader.pos, at + 4);
     }
   }
+  if (router) return router;
   const root = refs.get(0);
-  return isDict(root) ? root : router;
+  return isDict(root) ? root : null;
 }
 
 /** `<script data-tsr-stream-part>` bodies inside a fetched page's HTML. */
@@ -478,7 +519,9 @@ function readJsString(src: string, start: number): { value: string; end: number 
     if (ch === quote) {
       try {
         const value =
-          quote === '"' ? (JSON.parse(`"${raw}"`) as string) : raw.replace(/\\(['"\\])/g, "$1");
+          quote === '"'
+            ? (JSON.parse(`"${raw.replace(/\\'/g, "'")}"`) as string)
+            : raw.replace(/\\(['"\\])/g, "$1");
         return { value, end: index + 1 };
       } catch {
         return { value: raw, end: index + 1 };
@@ -495,10 +538,8 @@ function readJsString(src: string, start: number): { value: string; end: number 
         const close = src.indexOf("}", index + 3);
         if (close > 0) {
           const code = Number.parseInt(src.slice(index + 3, close), 16);
-          raw += JSON.stringify(String.fromCodePoint(Number.isFinite(code) ? code : 0)).slice(
-            1,
-            -1,
-          );
+          const safe = Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? code : 0xfffd;
+          raw += JSON.stringify(String.fromCodePoint(safe)).slice(1, -1);
           index = close + 1;
           continue;
         }
@@ -548,9 +589,7 @@ export function extractGraphqlPayloads(scripts: readonly string[]): unknown[] {
 
 /** Read query descriptors and GraphQL payloads from captured inline scripts. */
 export function inspectTsrScripts(scripts: readonly string[]): TsrInspection {
-  const streamScripts = scripts.filter(
-    (text) => text.includes("$_TSR") || text.includes("$R[0]") || text.includes("$R=>"),
-  );
+  const streamScripts = scripts.filter((text) => text.includes("$_TSR.router"));
   const router = parseTsrStream(streamScripts);
   return { queries: extractQueries(router), payloads: extractGraphqlPayloads(scripts) };
 }

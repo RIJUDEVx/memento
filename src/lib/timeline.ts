@@ -28,9 +28,25 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
+
+/** JavaScript Dates cannot represent values outside ±8.64e15 ms. */
+function validTime(value: unknown): number | null {
+  const ms = asNumber(value);
+  return ms !== null && Math.abs(ms) <= MAX_DATE_MS ? ms : null;
+}
+
 function firstNumber(...values: unknown[]): number | null {
   for (const value of values) {
     const parsed = asNumber(value);
+    if (parsed !== null) return parsed;
+  }
+  return null;
+}
+
+function firstValidTime(...values: unknown[]): number | null {
+  for (const value of values) {
+    const parsed = validTime(value);
     if (parsed !== null) return parsed;
   }
   return null;
@@ -62,35 +78,51 @@ function pick(value: unknown, ...keys: string[]): unknown {
   return undefined;
 }
 
+/** Only public web URLs are allowed into rendered links and images. */
+function safeHttpUrl(value: unknown): string | null {
+  const raw = asString(value);
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 const SNOWFLAKE_EPOCH_MS = 1_288_834_974_657n;
 
 export function snowflakeToMs(id: string): number | null {
   if (!/^\d{1,25}$/.test(id)) return null;
   const value = BigInt(id) >> 22n;
   const ms = Number(value + SNOWFLAKE_EPOCH_MS);
-  return Number.isFinite(ms) && ms > 0 ? ms : null;
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : null;
 }
 
 function parseAuthor(userResult: unknown): Author {
   const user = isDict(userResult) && isDict(userResult.result) ? userResult.result : userResult;
-  const id = firstString(pick(user, "rest_id", "id_str"), read(user, "id")) ?? "";
+  const dict = isDict(user) ? user : {};
+  const id = firstString(pick(dict, "rest_id", "id_str"), read(dict, "id")) ?? "";
   const name =
-    firstString(read(user, "core", "name"), read(user, "legacy", "name"), pick(user, "name")) ??
+    firstString(read(dict, "core", "name"), read(dict, "legacy", "name"), pick(dict, "name")) ??
     "Unknown";
   const handle =
     firstString(
-      read(user, "core", "screen_name"),
-      read(user, "legacy", "screen_name"),
-      pick(user, "screen_name"),
+      read(dict, "core", "screen_name"),
+      read(dict, "legacy", "screen_name"),
+      pick(dict, "screen_name"),
     ) ?? "unknown";
   const avatarUrl = firstString(
-    read(user, "avatar", "image_url"),
-    read(user, "legacy", "profile_image_url_https"),
-    read(user, "legacy", "profile_image_url"),
+    safeHttpUrl(read(dict, "avatar", "image_url")),
+    safeHttpUrl(read(dict, "legacy", "profile_image_url_https")),
+    safeHttpUrl(read(dict, "legacy", "profile_image_url")),
   );
-  const verification = isDict(user) && isDict(user.verification) ? user.verification : null;
+  const verification = isDict(dict.verification) ? dict.verification : null;
   const verified = Boolean(
-    verification?.is_blue_verified ?? verification?.verified ?? read(user, "legacy", "verified"),
+    verification?.is_blue_verified ??
+    verification?.verified ??
+    dict.is_blue_verified ??
+    read(dict, "legacy", "verified"),
   );
   return { id, name, handle, avatarUrl, verified };
 }
@@ -100,7 +132,7 @@ function pickBestVideoVariant(videoInfo: unknown): string | null {
   let best: { url: string; bitrate: number } | null = null;
   for (const variant of videoInfo.variants) {
     if (!isDict(variant)) continue;
-    const url = asString(variant.url);
+    const url = safeHttpUrl(variant.url);
     const type = asString(variant.content_type);
     if (!url || !type || !type.startsWith("video/mp4")) continue;
     const bitrate = asNumber(variant.bitrate) ?? 0;
@@ -115,7 +147,7 @@ function parseMedia(entities: readonly unknown[]): MediaItem[] {
   for (const raw of entities) {
     if (!isDict(raw)) continue;
     const type = asString(raw.type);
-    const url = asString(raw.media_url_https) ?? asString(raw.media_url);
+    const url = safeHttpUrl(raw.media_url_https) ?? safeHttpUrl(raw.media_url);
     if (!url) continue;
     const id = firstString(raw.id_str, raw.media_key) ?? url;
     if (seen.has(id)) continue;
@@ -154,8 +186,12 @@ function parseLinks(entities: unknown): RawLink[] {
   const links: RawLink[] = [];
   for (const raw of entities) {
     if (!isDict(raw)) continue;
-    const expanded = firstString(raw.expanded_url, raw.url);
-    const short = firstString(raw.url, raw.expanded_url);
+    const expandedRaw = raw.expanded_url;
+    const expanded =
+      expandedRaw !== undefined && expandedRaw !== null
+        ? safeHttpUrl(expandedRaw)
+        : safeHttpUrl(raw.url);
+    const short = firstString(raw.url, expanded);
     if (!expanded || !short) continue;
     const indices =
       Array.isArray(raw.indices) &&
@@ -175,6 +211,31 @@ function parseLinks(entities: unknown): RawLink[] {
 }
 
 /**
+ * X's entity indices count Unicode code points; JavaScript strings index
+ * UTF-16 code units. Convert a code-point offset to a string index.
+ */
+function codePointToUtf16(text: string, codePointIndex: number): number {
+  if (codePointIndex <= 0) return 0;
+  let units = 0;
+  let codePoints = 0;
+  while (units < text.length && codePoints < codePointIndex) {
+    const code = text.codePointAt(units) ?? 0;
+    units += code > 0xffff ? 2 : 1;
+    codePoints += 1;
+  }
+  return units;
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+}
+
+/**
  * Expand t.co URLs in place, drop media placeholders, and return both the clean
  * text and the link list deduplicated by expanded URL.
  */
@@ -191,16 +252,18 @@ function cleanTweetText(
 
   for (const link of rawLinks) {
     if (!link.indices) continue;
-    const [start, end] = link.indices;
+    const [startCp, endCp] = link.indices;
+    const start = codePointToUtf16(rawText, startCp);
+    const end = codePointToUtf16(rawText, endCp);
     if (start < 0 || end > rawText.length || start >= end) continue;
-    const slice = rawText.slice(start, end);
-    if (slice !== link.short && !slice.startsWith("http")) continue;
+    if (rawText.slice(start, end) !== link.short) continue;
     edits.push({ start, end, replacement: link.expanded });
   }
 
   for (const raw of mediaEntities) {
     if (!isDict(raw)) continue;
     const short = asString(raw.url);
+    let applied = false;
     const indices = Array.isArray(raw.indices) ? raw.indices : null;
     if (
       indices &&
@@ -208,16 +271,17 @@ function cleanTweetText(
       typeof indices[0] === "number" &&
       typeof indices[1] === "number"
     ) {
-      const [start, end] = indices;
+      const start = codePointToUtf16(rawText, indices[0]);
+      const end = codePointToUtf16(rawText, indices[1]);
       if (start >= 0 && end <= rawText.length && start < end) {
         const slice = rawText.slice(start, end);
-        if (slice.startsWith("http") || (short && slice === short)) {
+        if (short ? slice === short : slice.startsWith("http")) {
           edits.push({ start, end, replacement: "" });
+          applied = true;
         }
       }
-      continue;
     }
-    if (short) {
+    if (!applied && short) {
       const at = rawText.indexOf(short);
       if (at >= 0) edits.push({ start: at, end: at + short.length, replacement: "" });
     }
@@ -239,8 +303,13 @@ function cleanTweetText(
       text = text.split(link.short).join(link.expanded);
     }
   }
+  for (const raw of mediaEntities) {
+    if (!isDict(raw)) continue;
+    const short = asString(raw.url);
+    if (short && text.includes(short)) text = text.split(short).join("");
+  }
 
-  text = text
+  text = decodeHtmlEntities(text)
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -288,11 +357,11 @@ function parseTweetContent(raw: unknown): PostContent | null {
     read(tweet, "legacy", "user_results");
   const author = parseAuthor(userResults);
 
-  const legacyEntities = read(legacy, "extended_entities", "media");
+  const legacyMedia = read(legacy, "extended_entities", "media");
   const rawMediaEntities = Array.isArray(tweet.media_entities2)
     ? tweet.media_entities2
-    : Array.isArray(legacyEntities)
-      ? legacyEntities
+    : Array.isArray(legacyMedia)
+      ? legacyMedia
       : Array.isArray(tweet.media_entities)
         ? tweet.media_entities
         : [];
@@ -315,19 +384,20 @@ function parseTweetContent(raw: unknown): PostContent | null {
     ...new Map(rawLinks.map((l) => [`${l.short}|${l.expanded}`, l])).values(),
   ];
   const { text, links } = cleanTweetText(noteText ?? fullText, uniqueRawLinks, rawMediaEntities);
-  if (!text && media.length === 0 && !isDict(tweet.quoted_tweet_results)) return null;
-
-  const createdAt =
-    firstNumber(details.created_at_ms, legacy.created_at_ms) ??
-    parseLegacyDate(firstString(legacy.created_at)) ??
-    snowflakeToMs(id) ??
-    0;
 
   const quotedResult = pick(tweet, "quoted_tweet_results", "quoted_status_result");
   const quotedRaw = isDict(quotedResult)
     ? (quotedResult.result ?? quotedResult.tweet ?? quotedResult)
     : null;
   const quotedContent = quotedRaw ? parseTweetContent(quotedRaw) : null;
+  if (!text && media.length === 0 && !quotedContent) return null;
+
+  const createdAt =
+    firstValidTime(details.created_at_ms, legacy.created_at_ms) ??
+    parseLegacyDate(firstString(legacy.created_at)) ??
+    snowflakeToMs(id) ??
+    0;
+
   const quoted: QuotedPost | null = quotedContent
     ? {
         id: quotedContent.id,
@@ -365,7 +435,7 @@ function parseTweetContent(raw: unknown): PostContent | null {
 function parseLegacyDate(value: string | null): number | null {
   if (!value) return null;
   const ms = Date.parse(value);
-  return Number.isFinite(ms) ? ms : null;
+  return Number.isFinite(ms) && Math.abs(ms) <= MAX_DATE_MS ? ms : null;
 }
 
 /** Turn one raw GraphQL tweet result (or timeline entry content) into a post. */
@@ -386,50 +456,54 @@ function parseTweetFromItemContent(itemContent: unknown): PostContent | null {
   return null;
 }
 
-function parseEntry(
-  entry: unknown,
-  tweets: PostContent[],
-  seen: Set<string>,
-  cursors: { bottom: string | null },
-): void {
+interface EntryState {
+  tweets: PostContent[];
+  seen: Set<string>;
+  cursor: string | null;
+  hasEntries: boolean;
+}
+
+function addTweet(tweet: PostContent | null, state: EntryState): void {
+  if (!tweet || state.seen.has(tweet.id)) return;
+  state.seen.add(tweet.id);
+  state.tweets.push(tweet);
+}
+
+function parseEntry(entry: unknown, state: EntryState): void {
   if (!isDict(entry)) return;
   const content = isDict(entry.content) ? entry.content : entry;
   const kind = firstString(content.__typename, content.entryType, content.type);
   if (kind === "TimelineTimelineCursor" || content.cursor_type || content.cursorType) {
     const cursorType = firstString(content.cursor_type, content.cursorType)?.toLowerCase();
     const value = asString(content.value);
-    if (value && cursorType === "bottom") cursors.bottom = value;
+    if (value && cursorType === "bottom") state.cursor = value;
     return;
   }
   if (kind === "TimelineTimelineModule" || Array.isArray(content.items)) {
+    state.hasEntries = true;
     const items = Array.isArray(content.items) ? content.items : [];
     for (const item of items) {
       if (!isDict(item)) continue;
       const itemContent = isDict(item.item) ? item.item.itemContent : item.itemContent;
-      const tweet = parseTweetFromItemContent(itemContent) ?? parseTweetContent(item);
-      if (tweet && !seen.has(tweet.id)) {
-        seen.add(tweet.id);
-        tweets.push(tweet);
-      }
+      addTweet(parseTweetFromItemContent(itemContent) ?? parseTweetContent(item), state);
     }
     return;
   }
-  const itemContent = content.itemContent;
-  const direct = parseTweetFromItemContent(itemContent);
+  if (
+    kind === "TimelineTimelineItem" ||
+    content.itemContent !== undefined ||
+    isDict(content.tweet_results) ||
+    isDict(content.tweetResults)
+  ) {
+    state.hasEntries = true;
+  }
+  const direct = parseTweetFromItemContent(content.itemContent);
   if (direct) {
-    if (!seen.has(direct.id)) {
-      seen.add(direct.id);
-      tweets.push(direct);
-    }
+    addTweet(direct, state);
     return;
   }
-  // Some timeline entries wrap a tweet result directly.
   if (isDict(content.tweet_results) || isDict(content.tweetResults)) {
-    const tweet = parseTweetFromItemContent(content);
-    if (tweet && !seen.has(tweet.id)) {
-      seen.add(tweet.id);
-      tweets.push(tweet);
-    }
+    addTweet(parseTweetFromItemContent(content), state);
   }
 }
 
@@ -462,25 +536,28 @@ function findKey(value: unknown, key: string, depth = 0): unknown {
 /** Which list a GraphQL timeline response belongs to, judged by its root key. */
 export function timelineSource(payload: unknown): SourceId | null {
   if (!isDict(payload)) return null;
-  if (findKey(payload, "bookmark_timeline_v2") !== undefined) return "bookmarks";
-  if (findKey(payload, "favorites_by_time_timeline_v2") !== undefined) return "likes";
+  if (isDict(findKey(payload, "bookmark_timeline_v2"))) return "bookmarks";
+  if (isDict(findKey(payload, "favorites_by_time_timeline_v2"))) return "likes";
   return null;
 }
 
 export function parseTimelinePayload(payload: unknown): TimelinePage {
   const timeline = findTimeline(payload);
-  if (!timeline) return { tweets: [], cursor: null };
-  const tweets: PostContent[] = [];
-  const seen = new Set<string>();
-  const cursors: { bottom: string | null } = { bottom: null };
+  if (!timeline) return { tweets: [], cursor: null, recognized: false, hasEntries: false };
+  const state: EntryState = { tweets: [], seen: new Set(), cursor: null, hasEntries: false };
   const instructions = Array.isArray(timeline.instructions) ? timeline.instructions : [];
   for (const instruction of instructions) {
     if (!isDict(instruction)) continue;
     if (Array.isArray(instruction.entries)) {
-      for (const entry of instruction.entries) parseEntry(entry, tweets, seen, cursors);
+      for (const entry of instruction.entries) parseEntry(entry, state);
     }
-    if (isDict(instruction.entry)) parseEntry(instruction.entry, tweets, seen, cursors);
-    if (isDict(instruction.item)) parseEntry(instruction.item, tweets, seen, cursors);
+    if (isDict(instruction.entry)) parseEntry(instruction.entry, state);
+    if (isDict(instruction.item)) parseEntry(instruction.item, state);
   }
-  return { tweets, cursor: cursors.bottom };
+  return {
+    tweets: state.tweets,
+    cursor: state.cursor,
+    recognized: true,
+    hasEntries: state.hasEntries,
+  };
 }

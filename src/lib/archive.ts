@@ -54,7 +54,13 @@ export function mergePost(
   const nextSource: SourceState = existingSource
     ? { ...existingSource, lastSeenAt: now, removedAt: null }
     : { firstSeenAt: now, lastSeenAt: now, removedAt: null };
-  const unchanged = sameContent(contentOf(previous), incoming);
+  // A deleted quoted post comes back as a tombstone (null). Keep the copy we
+  // already archived instead of erasing the quote on the next sync.
+  const nextContent: PostContent = {
+    ...incoming,
+    quoted: incoming.quoted ?? previous.quoted,
+  };
+  const unchanged = sameContent(contentOf(previous), nextContent);
 
   if (unchanged && existingSource && existingSource.removedAt === null) {
     return {
@@ -67,7 +73,7 @@ export function mergePost(
 
   return {
     ...previous,
-    ...incoming,
+    ...nextContent,
     sources: { ...previous.sources, [source]: nextSource },
     lastSeenAt: now,
     updatedAt: now,

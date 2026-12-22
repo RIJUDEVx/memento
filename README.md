@@ -44,7 +44,9 @@ uses the X session already in your browser, and keeps everything in local browse
 - **Survives removal.** After a complete sync of a source, any archived post that no
   longer appears in that list gets `removed`. It stays in the archive, keeps its text
   and categories, and is reachable through the **Removed** filter. If a post reappears
-  later, the removal mark clears.
+  later, the removal mark clears. Failed, cancelled, unrecognised or looping responses
+  never count as complete, and the embedded first page counts as seen in a source's
+  first complete sync. A deleted quoted post keeps the copy archived earlier.
 - **Categorizes.** Create named, colored categories with optional auto-sort rules:
   - **Keywords** — comma-separated, case-insensitive, matched against the post and any
     quoted text (`design` also matches `designer`).
@@ -65,6 +67,11 @@ uses the X session already in your browser, and keeps everything in local browse
   input/selection or closes a popup.
 - **Reads well in both themes.** Surfaces follow your OS with CSS `light-dark()`;
   Inter and Geist Mono are bundled, so nothing is fetched from a font CDN.
+- **Safe with several tabs open.** Category changes and per-post category toggles are
+  applied as single deltas by the background worker, serialized there and written in one
+  IndexedDB transaction. Other History tabs pick up category changes from
+  `chrome.storage`, refresh posts from the archive when notified, and never overwrite
+  each other's edits.
 
 ## Tech stack
 
@@ -150,7 +157,7 @@ src/
     controller.ts     # sync orchestration, categories, filters, dialogs
     app-store.ts      # tiny external store for useSyncExternalStore
     storage.ts        # chrome.storage.local categories + sync metadata
-    host.ts           # early host CSS and history patching
+    host.ts           # early host CSS and page-detach helpers
     shortcuts.ts      # keyboard shortcuts
     format.ts         # dates, durations, compact numbers
   styles/             # fonts and the full shadow-DOM stylesheet
@@ -184,8 +191,12 @@ extension is split across two worlds:
    first page, and runs `syncSource()` over Bookmarks and Likes. Parsed tweets go to the
    background worker in batches; the worker merges them with IndexedDB, preserving
    manual categories and removal state.
-4. **`background.ts`** is the only code that touches IndexedDB. It validates every
-   message and implements `all`, `merge`, `mark-removed` and `set-categories`.
+4. **`background.ts`** runs the only archive service that touches IndexedDB. It
+   validates every message and serializes `all`, `merge`, `mark-removed`,
+   `toggle-category` and the category `upsert`/`delete` read-modify-write on
+   `chrome.storage.local`. Each database mutation reads and writes inside one
+   readwrite transaction, so concurrent merges, syncs and category clicks never
+   overwrite each other with stale copies.
 
 Removal is only marked after a **complete** pagination pass. A failed or cancelled sync
 never marks anything removed; the post's `lastError` is shown in the sidebar and on the

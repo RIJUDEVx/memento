@@ -1,14 +1,18 @@
 import { defineBackground } from "wxt/utils/define-background";
 
 import { createArchiveDb } from "@/lib/archive-db";
-import { handleArchiveRequest, isArchiveRequest } from "@/lib/archive-service";
+import { createArchiveService, isArchiveRequest } from "@/lib/archive-service";
+import { loadCategories, saveCategories } from "@/lib/storage";
 
 export default defineBackground(() => {
-  const db = createArchiveDb();
+  const service = createArchiveService(createArchiveDb(), {
+    load: loadCategories,
+    save: saveCategories,
+  });
 
   chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
     if (!isArchiveRequest(message)) return false;
-    void handleArchiveRequest(db, message).then(sendResponse);
+    void service.handle(message).then(sendResponse);
     return true;
   });
 

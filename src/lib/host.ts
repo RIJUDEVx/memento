@@ -37,22 +37,3 @@ export function injectEarlyHostStyles(): void {
 export function removeEarlyHostStyles(): void {
   document.getElementById(EARLY_STYLE_ID)?.remove();
 }
-
-export function patchHistory(): void {
-  let lastHref = location.href;
-  const announce = (force: boolean) => {
-    if (!force && location.href === lastHref) return;
-    lastHref = location.href;
-    window.dispatchEvent(new Event("memento:navigate"));
-  };
-  for (const method of ["pushState", "replaceState"] as const) {
-    const original = history[method].bind(history) as (...args: unknown[]) => void;
-    history[method] = (...args: Parameters<(typeof history)[typeof method]>): void => {
-      original(...args);
-      announce(true);
-    };
-  }
-  window.addEventListener("popstate", () => announce(true));
-  const navigation = (window as Window & { navigation?: EventTarget }).navigation;
-  navigation?.addEventListener("currententrychange", () => announce(false));
-}

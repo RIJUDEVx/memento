@@ -81,7 +81,8 @@ hidden.
 - **Archive:** IndexedDB `memento-archive` (object store `posts`) on the extension
   origin, written only by the background service worker.
 - **Categories / sync metadata:** `chrome.storage.local` keys `memento:categories` and
-  `memento:sync`.
+  `memento:sync`. Categories are mutated only by the background service; open History
+  tabs follow storage changes and refresh posts when another tab signals a change.
 - **Reset:** remove the extension from `chrome://extensions` (or clear its extension
   data). There is no in-app delete-all button yet.
 

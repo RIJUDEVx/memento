@@ -1,4 +1,4 @@
-import { parseTimelinePayload } from "./timeline";
+import { parseTimelinePayload, timelineSource } from "./timeline";
 import type { PostContent, QueryDescriptor, SourceId } from "./types";
 
 export interface SyncPageRequest {
@@ -39,10 +39,14 @@ export interface SyncSourceResult {
 
 const DEFAULT_MAX_PAGES = 400;
 const DEFAULT_DELAY_MS = 350;
-const RETRYABLE = new Set([429, 500, 502, 503, 504]);
+const CANCELLED = "Sync cancelled";
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryable(status: number): boolean {
+  return status === 429 || (status >= 500 && status < 600);
 }
 
 function graphqlErrors(payload: unknown): string | null {
@@ -61,12 +65,11 @@ function graphqlErrors(payload: unknown): string | null {
   return messages.length > 0 ? messages.join("; ") : "X returned an error";
 }
 
-function initialCursor(query: QueryDescriptor): string | null {
-  const cursor = query.variables.cursor;
-  return typeof cursor === "string" && cursor ? cursor : null;
-}
-
-/** Paginate one History source until X runs out of pages, retrying a transient failure once. */
+/**
+ * Paginate one History source from the top until X runs out of pages. A run is
+ * complete only after reaching a terminal page without any protocol anomaly;
+ * anything less must not trigger removal marking.
+ */
 export async function syncSource(options: SyncSourceOptions): Promise<SyncSourceResult> {
   const {
     source,
@@ -82,69 +85,63 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
 
   const seenIds = new Set<string>();
   const seenCursors = new Set<string>();
-  let cursor: string | null = initialCursor(query);
+  let cursor: string | null = null;
   let pages = 0;
   let complete = false;
 
+  const cancelled = (): SyncSourceResult => ({
+    ok: false,
+    status: 0,
+    error: CANCELLED,
+    seenIds: [...seenIds],
+    pages,
+    complete: false,
+  });
+  const failed = (status: number, error: string): SyncSourceResult => ({
+    ok: false,
+    status,
+    error,
+    seenIds: [...seenIds],
+    pages,
+    complete: false,
+  });
+
   for (let page = 1; page <= maxPages; page += 1) {
-    if (signal?.aborted) {
-      return {
-        ok: false,
-        status: 0,
-        error: "Sync cancelled",
-        seenIds: [...seenIds],
-        pages,
-        complete: false,
-      };
-    }
+    if (signal?.aborted) return cancelled();
     const cursorKey = cursor ?? "first";
     if (seenCursors.has(cursorKey)) {
-      complete = true;
-      break;
+      return failed(0, "X returned a repeated History cursor");
     }
     seenCursors.add(cursorKey);
-    if (page > 1 && delayMs > 0) await sleep(delayMs);
+
+    if (page > 1 && delayMs > 0) {
+      await sleep(delayMs);
+      if (signal?.aborted) return cancelled();
+    }
 
     const variables = { ...query.variables, cursor };
     let result = await fetchPage({ source, query, variables, cursor });
-    if (!result.ok && RETRYABLE.has(result.status)) {
-      if (signal?.aborted) {
-        return {
-          ok: false,
-          status: 0,
-          error: "Sync cancelled",
-          seenIds: [...seenIds],
-          pages,
-          complete: false,
-        };
-      }
+    if (!result.ok && isRetryable(result.status)) {
+      if (signal?.aborted) return cancelled();
       await sleep(1500);
+      if (signal?.aborted) return cancelled();
       result = await fetchPage({ source, query, variables, cursor });
     }
+    if (signal?.aborted) return cancelled();
     if (!result.ok) {
-      return {
-        ok: false,
-        status: result.status,
-        error: result.error,
-        seenIds: [...seenIds],
-        pages,
-        complete: false,
-      };
+      return failed(result.status, result.error);
     }
 
     const payloadError = graphqlErrors(result.payload);
-    if (payloadError) {
-      return {
-        ok: false,
-        status: 200,
-        error: payloadError,
-        seenIds: [...seenIds],
-        pages,
-        complete: false,
-      };
+    if (payloadError) return failed(200, payloadError);
+    const parsed = parseTimelinePayload(result.payload);
+    if (!parsed.recognized) {
+      return failed(200, "X returned an unrecognized History response");
+    }
+    if (timelineSource(result.payload) !== source) {
+      return failed(200, `X returned a different History list than ${source}`);
     }
 
-    const parsed = parseTimelinePayload(result.payload);
     pages += 1;
     const fresh: PostContent[] = [];
     for (const tweet of parsed.tweets) {
@@ -155,20 +152,31 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     if (fresh.length > 0) await onPage?.(fresh);
     onProgress?.({ page: pages, found: seenIds.size });
 
-    if (parsed.tweets.length === 0 || !parsed.cursor || parsed.cursor === cursor) {
+    if (!parsed.cursor) {
       complete = true;
       break;
+    }
+    if (seenCursors.has(parsed.cursor)) {
+      // X's terminal page sometimes repeats the cursor with no entries at all.
+      if (!parsed.hasEntries) {
+        complete = true;
+        break;
+      }
+      return failed(0, "X returned a repeated History cursor");
     }
     cursor = parsed.cursor;
   }
 
+  if (complete) {
+    return { ok: true, status: 200, error: null, seenIds: [...seenIds], pages, complete: true };
+  }
   return {
-    ok: complete,
-    status: complete ? 200 : 0,
-    error: complete ? null : `Stopped after ${maxPages} pages`,
+    ok: false,
+    status: 0,
+    error: `Stopped after ${maxPages} pages`,
     seenIds: [...seenIds],
     pages,
-    complete,
+    complete: false,
   };
 }
 

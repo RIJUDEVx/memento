@@ -126,10 +126,14 @@ export default function Sidebar({ facets }: { facets: FacetCounts }) {
           <p className="sync-state is-running">
             <span className="spinner" aria-hidden="true" /> {progress.message ?? "Syncing…"}
           </p>
+        ) : syncError ? (
+          <p className="sync-state" title={syncError}>
+            <Icon name="alert" size={13} /> {formatSyncedAt(lastSuccess > 0 ? lastSuccess : null)}
+            <span className="sync-warn"> · needs attention</span>
+          </p>
         ) : lastSuccess > 0 ? (
-          <p className="sync-state" title={syncError ?? undefined}>
+          <p className="sync-state">
             <Icon name="clock" size={13} /> {formatSyncedAt(lastSuccess)}
-            {syncError ? <span className="sync-warn"> · needs attention</span> : null}
           </p>
         ) : (
           <p className="sync-state muted">

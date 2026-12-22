@@ -1,9 +1,9 @@
 import { browser } from "wxt/browser";
 
 import type { ArchiveRequest, ArchiveResponse } from "./archive-service";
-import type { Post, PostContent, SourceId } from "./types";
+import type { Category, Post, PostContent, SourceId } from "./types";
 
-async function send(request: ArchiveRequest): Promise<Post[]> {
+async function send(request: ArchiveRequest): Promise<ArchiveResponse> {
   let response: ArchiveResponse;
   try {
     response = (await browser.runtime.sendMessage(request)) as ArchiveResponse;
@@ -12,43 +12,55 @@ async function send(request: ArchiveRequest): Promise<Post[]> {
       error instanceof Error ? error.message : "Memento's background worker did not answer",
     );
   }
-  if (!response || !response.ok) {
-    throw new Error(
-      response && !response.ok ? response.error : "Memento's background worker did not answer",
-    );
-  }
+  if (!response) throw new Error("Memento's background worker did not answer");
+  return response;
+}
+
+function unwrapPosts(response: ArchiveResponse): Post[] {
+  if (!response.ok) throw new Error(response.error);
   return response.posts;
 }
 
-export function archiveAll(): Promise<Post[]> {
-  return send({ type: "archive:all" });
+function unwrapCategories(response: ArchiveResponse): Category[] {
+  if (!response.ok) throw new Error(response.error);
+  if (!response.categories) throw new Error("Memento's background worker returned no categories");
+  return response.categories;
 }
 
-export function archiveMerge(
+export async function archiveAll(): Promise<Post[]> {
+  return unwrapPosts(await send({ type: "archive:all" }));
+}
+
+export async function archiveMerge(
   source: SourceId,
   tweets: readonly PostContent[],
   now: number,
 ): Promise<Post[]> {
-  return send({ type: "archive:merge", source, tweets: [...tweets], now });
+  return unwrapPosts(await send({ type: "archive:merge", source, tweets: [...tweets], now }));
 }
 
-export function archiveMarkRemoved(
+export async function archiveMarkRemoved(
   source: SourceId,
   seenIds: readonly string[],
   now: number,
 ): Promise<Post[]> {
-  return send({ type: "archive:mark-removed", source, seenIds: [...seenIds], now });
+  return unwrapPosts(
+    await send({ type: "archive:mark-removed", source, seenIds: [...seenIds], now }),
+  );
 }
 
-export function archiveSetCategories(
+export async function archiveToggleCategory(
   postId: string,
-  manualCategories: readonly string[],
-  hiddenCategories: readonly string[],
+  categoryId: string,
+  assigned: boolean,
 ): Promise<Post[]> {
-  return send({
-    type: "archive:set-categories",
-    postId,
-    manualCategories: [...manualCategories],
-    hiddenCategories: [...hiddenCategories],
-  });
+  return unwrapPosts(await send({ type: "archive:toggle-category", postId, categoryId, assigned }));
+}
+
+export async function archiveUpsertCategory(category: Category): Promise<Category[]> {
+  return unwrapCategories(await send({ type: "categories:upsert", category }));
+}
+
+export async function archiveDeleteCategory(id: string): Promise<Category[]> {
+  return unwrapCategories(await send({ type: "categories:delete", id }));
 }

@@ -3,13 +3,18 @@ import "fake-indexeddb/auto";
 import { describe, expect, test } from "bun:test";
 
 import { createArchiveDb } from "@/lib/archive-db";
-import { handleArchiveRequest, isArchiveRequest } from "@/lib/archive-service";
-import type { PostContent } from "@/lib/types";
+import {
+  type CategoryStore,
+  createArchiveService,
+  isArchiveRequest,
+  isPostContent,
+} from "@/lib/archive-service";
+import type { Category, PostContent } from "@/lib/types";
 
 let counter = 0;
-function freshDb() {
+function freshDb(factory?: IDBFactory) {
   counter += 1;
-  return createArchiveDb({ name: `memento-test-${counter}` });
+  return createArchiveDb({ name: `memento-test-${counter}`, factory });
 }
 
 function tweet(id: string, text = "Hello"): PostContent {
@@ -24,6 +29,34 @@ function tweet(id: string, text = "Hello"): PostContent {
     quoted: null,
     metrics: null,
   };
+}
+
+function category(id: string, name = id): Category {
+  return {
+    id,
+    name,
+    color: "violet",
+    keywords: [],
+    authors: [],
+    domains: [],
+    createdAt: 1,
+  };
+}
+
+function fakeCategoryStore(seed: Category[] = []) {
+  const view = { categories: [...seed], saves: 0 };
+  const store: CategoryStore = {
+    load: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return [...view.categories];
+    },
+    save: async (next) => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      view.categories = [...next];
+      view.saves += 1;
+    },
+  };
+  return { store, view };
 }
 
 describe("IndexedDB archive", () => {
@@ -65,15 +98,21 @@ describe("IndexedDB archive", () => {
     expect(posts.find((post) => post.id === "3")?.sources.bookmarks).toBeUndefined();
   });
 
-  test("setCategories updates manual and hidden lists and rejects missing posts", async () => {
+  test("toggleCategory updates manual and hidden lists and rejects missing posts", async () => {
     const db = freshDb();
     await db.merge("bookmarks", [tweet("1")], 1000);
-    const updated = await db.setCategories("1", ["cat-a", "cat-a"], ["cat-b"]);
-    expect(updated.manualCategories).toEqual(["cat-a"]);
-    expect(updated.hiddenCategories).toEqual(["cat-b"]);
+    const added = await db.toggleCategory("1", "cat-a", true, 2000);
+    expect(added.manualCategories).toEqual(["cat-a"]);
+    expect(added.hiddenCategories).toEqual([]);
+    const removed = await db.toggleCategory("1", "cat-a", false, 3000);
+    expect(removed.manualCategories).toEqual([]);
+    expect(removed.hiddenCategories).toEqual(["cat-a"]);
     const [stored] = await db.all();
-    expect(stored.manualCategories).toEqual(["cat-a"]);
-    await expect(db.setCategories("missing", [], [])).rejects.toThrow("no longer in the archive");
+    expect(stored.manualCategories).toEqual([]);
+    expect(stored.hiddenCategories).toEqual(["cat-a"]);
+    await expect(db.toggleCategory("missing", "cat-a", true, 4000)).rejects.toThrow(
+      "no longer in the archive",
+    );
   });
 
   test("reappearing posts clear removedAt and keep firstSeenAt", async () => {
@@ -84,16 +123,80 @@ describe("IndexedDB archive", () => {
     const [post] = await db.all();
     expect(post.sources.likes).toEqual({ firstSeenAt: 1000, lastSeenAt: 3000, removedAt: null });
   });
+
+  test("concurrent merges from both sources keep both sources", async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const db = freshDb();
+      await Promise.all([
+        db.merge("bookmarks", [tweet("1", "From bookmarks")], 1000),
+        db.merge("likes", [tweet("1", "From likes")], 1000),
+      ]);
+      const [post] = await db.all();
+      expect(post.sources.bookmarks).toBeDefined();
+      expect(post.sources.likes).toBeDefined();
+    }
+  });
+
+  test("a category toggle during a merge is not overwritten", async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const db = freshDb();
+      await db.merge("bookmarks", [tweet("1")], 1000);
+      await Promise.all([
+        db.merge("likes", [tweet("1", "Updated")], 2000),
+        db.toggleCategory("1", "cat-a", true, 2000),
+      ]);
+      const [post] = await db.all();
+      expect(post.manualCategories).toEqual(["cat-a"]);
+      expect(post.sources.likes).toBeDefined();
+    }
+  });
+
+  test("a category toggle during markRemoved is not overwritten", async () => {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const db = freshDb();
+      await db.merge("bookmarks", [tweet("1"), tweet("2")], 1000);
+      await Promise.all([
+        db.markRemoved("bookmarks", ["1"], 3000),
+        db.toggleCategory("2", "cat-b", true, 3000),
+      ]);
+      const posts = await db.all();
+      expect(posts.find((post) => post.id === "2")?.manualCategories).toEqual(["cat-b"]);
+      expect(posts.find((post) => post.id === "2")?.sources.bookmarks?.removedAt).toBe(3000);
+    }
+  });
+
+  test("a failed open is retried instead of cached forever", async () => {
+    const base = indexedDB;
+    let calls = 0;
+    const flaky = {
+      open(name: string, version?: number) {
+        calls += 1;
+        if (calls === 1) {
+          const request = { error: new Error("transient open failure") } as unknown as {
+            onerror?: () => void;
+            error?: Error;
+          };
+          queueMicrotask(() => request.onerror?.());
+          return request;
+        }
+        return base.open(name, version);
+      },
+    } as unknown as IDBFactory;
+    const db = freshDb(flaky);
+    await expect(db.all()).rejects.toThrow("transient open failure");
+    await expect(db.all()).resolves.toEqual([]);
+    expect(calls).toBe(2);
+  });
 });
 
 describe("archive service", () => {
-  test("validates incoming messages", () => {
+  test("validates incoming messages and full post shapes", () => {
     expect(isArchiveRequest({ type: "archive:all" })).toBe(true);
     expect(
       isArchiveRequest({
         type: "archive:merge",
         source: "bookmarks",
-        tweets: [{ id: "1" }],
+        tweets: [tweet("1")],
         now: 1,
       }),
     ).toBe(true);
@@ -105,36 +208,77 @@ describe("archive service", () => {
     ).toBe(false);
     expect(
       isArchiveRequest({
-        type: "archive:set-categories",
+        type: "archive:toggle-category",
         postId: "1",
-        manualCategories: ["a"],
-        hiddenCategories: [],
+        categoryId: "c",
+        assigned: true,
       }),
     ).toBe(true);
     expect(
       isArchiveRequest({
-        type: "archive:set-categories",
+        type: "archive:toggle-category",
         postId: "1",
-        manualCategories: "a",
-        hiddenCategories: [],
+        categoryId: "c",
+        assigned: "yes",
       }),
     ).toBe(false);
+    expect(isArchiveRequest({ type: "categories:upsert", category: category("cat-a") })).toBe(true);
+    expect(
+      isArchiveRequest({
+        type: "categories:upsert",
+        category: { ...category("cat-a"), color: "neon" },
+      }),
+    ).toBe(false);
+    expect(isArchiveRequest({ type: "categories:delete", id: "cat-a" })).toBe(true);
+    expect(isArchiveRequest({ type: "categories:delete", id: "" })).toBe(false);
     expect(isArchiveRequest({ type: "archive:clear" })).toBe(false);
     expect(isArchiveRequest(null)).toBe(false);
+
+    expect(isPostContent({ id: "1", media: "not-an-array", author: 5, text: null })).toBe(false);
+    expect(isPostContent({ ...tweet("1"), createdAt: Number.NaN })).toBe(false);
+    expect(isPostContent({ ...tweet("1"), createdAt: 1e16 })).toBe(false);
+    expect(
+      isPostContent({ ...tweet("1"), author: { ...tweet("1").author, verified: "yes" } }),
+    ).toBe(false);
+    expect(
+      isArchiveRequest({
+        type: "archive:merge",
+        source: "bookmarks",
+        tweets: [{ id: "1", media: "not-an-array", author: 5, text: null }],
+        now: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isArchiveRequest({
+        type: "archive:merge",
+        source: "bookmarks",
+        tweets: [tweet("1")],
+        now: Number.NaN,
+      }),
+    ).toBe(false);
   });
 
-  test("handles requests and converts thrown errors into failure responses", async () => {
+  test("handles archive requests and converts thrown errors into failures", async () => {
     const db = freshDb();
+    const service = createArchiveService(db, fakeCategoryStore().store);
     expect(
-      await handleArchiveRequest(db, {
+      await service.handle({
         type: "archive:merge",
         source: "bookmarks",
         tweets: [tweet("1")],
         now: 100,
       }),
     ).toMatchObject({ ok: true });
-    const all = await handleArchiveRequest(db, { type: "archive:all" });
+    const all = await service.handle({ type: "archive:all" });
     expect(all.ok && all.posts.length).toBe(1);
+    const toggled = await service.handle({
+      type: "archive:toggle-category",
+      postId: "1",
+      categoryId: "cat-a",
+      assigned: true,
+    });
+    expect(toggled).toMatchObject({ ok: true });
+    if (toggled.ok) expect(toggled.posts[0].manualCategories).toEqual(["cat-a"]);
 
     const broken = {
       all: async () => {
@@ -142,13 +286,36 @@ describe("archive service", () => {
       },
       merge: async () => [],
       markRemoved: async () => [],
-      setCategories: async () => {
+      toggleCategory: async () => {
         throw new Error("disk full");
       },
     };
-    expect(await handleArchiveRequest(broken, { type: "archive:all" })).toEqual({
+    const brokenService = createArchiveService(broken, fakeCategoryStore().store);
+    expect(await brokenService.handle({ type: "archive:all" })).toEqual({
       ok: false,
       error: "disk full",
     });
+  });
+
+  test("category upserts and deletes survive concurrent writes", async () => {
+    const db = freshDb();
+    const { store, view } = fakeCategoryStore([category("existing")]);
+    const service = createArchiveService(db, store);
+    await Promise.all([
+      service.handle({ type: "categories:upsert", category: category("cat-a", "Alpha") }),
+      service.handle({ type: "categories:upsert", category: category("cat-b", "Beta") }),
+      service.handle({
+        type: "categories:upsert",
+        category: { ...category("existing", "Renamed"), color: "sky" },
+      }),
+    ]);
+    expect(view.categories.map((item) => item.id)).toEqual(["existing", "cat-a", "cat-b"]);
+    expect(view.categories[0]).toMatchObject({ name: "Renamed", color: "sky" });
+
+    const deleted = await service.handle({ type: "categories:delete", id: "cat-a" });
+    expect(deleted).toMatchObject({ ok: true });
+    if (deleted.ok)
+      expect(deleted.categories?.map((item) => item.id)).toEqual(["existing", "cat-b"]);
+    expect(view.categories.map((item) => item.id)).toEqual(["existing", "cat-b"]);
   });
 });

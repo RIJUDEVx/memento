@@ -20,24 +20,24 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 | Auto sync           | Runs after hydration when the archive is empty or any source lacks a complete success in the last five minutes.                                                                                                                                                   |
 | **Sync** button     | Runs a full sync of Bookmarks then Likes. Shows **Stop** while running.                                                                                                                                                                                           |
 | Page fetch          | Reads the embedded `BookmarkTimeline` / `likesQuery` query (id, name, variables) from the page stream, then paginates `api.x.com/graphql/<id>/<name>` with the session cookie, public web bearer and `ct0` CSRF token. 350ms between pages; one retry on 429/5xx. |
-| Embedded first page | The payload already in the page stream is merged immediately, so the first page is in the archive even if a later request fails.                                                                                                                                  |
+| Embedded first page | The payload already in the page stream is merged immediately, so the first page is in the archive even if a later request fails. Its post ids count as seen for that source's first complete sync.                                                                |
 | Staged writes       | Each page is normalized and merged into IndexedDB through the background worker; the UI updates as pages arrive.                                                                                                                                                  |
-| Complete pass       | After a complete pagination, posts with that source that were not seen get `removedAt`. Posts seen again clear it.                                                                                                                                                |
-| Partial pass        | On error, cancellation or page cap nothing is marked removed; the source's `lastError` is stored and shown as "last sync incomplete" / "needs attention".                                                                                                         |
+| Complete pass       | After a complete recognized pagination (matching source, terminal cursor, no cycle), posts with that source that were not seen get `removedAt`. Posts seen again clear it.                                                                                        |
+| Partial pass        | On error, unknown shape, wrong list, cursor cycle, cancellation or page cap nothing is marked removed; the source's `lastError` is stored and shown as "last sync incomplete" / "needs attention".                                                                |
 | Progress            | Toolbar button shows Stop; sync strip shows current source, page and found count; sidebar footer shows the latest sync time or running state.                                                                                                                     |
 | Toast               | Success: "History synced — N posts archived". Failure: plain-language reason (signed out, rate limited, endpoint changed, network).                                                                                                                               |
 
 ## Sidebar
 
-| Control               | Behaviour                                                                                                    |
-| --------------------- | ------------------------------------------------------------------------------------------------------------ |
-| All posts             | Clears source and category filters; keeps search and facet filters.                                          |
-| Bookmarks / Likes     | Sets source; counts are historical (posts ever archived from that source, including removed ones).           |
-| Uncategorized         | Shows posts whose effective categories are empty.                                                            |
-| Category row          | Click selects/toggles the category; the count respects other filters. Edit button opens the category dialog. |
-| + (heading)           | Opens the new-category dialog.                                                                               |
-| Footer                | Last sync time, warning if the last sync had an error, shortcut hints, local-only note.                      |
-| Empty categories hint | Explains rules when no categories exist.                                                                     |
+| Control               | Behaviour                                                                                                                                                      |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All posts             | Clears source and category filters; keeps search and facet filters.                                                                                            |
+| Bookmarks / Likes     | Sets source; counts are historical (posts ever archived from that source, including removed ones).                                                             |
+| Uncategorized         | Shows posts whose effective categories are empty.                                                                                                              |
+| Category row          | Click selects/toggles the category; the count respects other filters. Edit button opens the category dialog. Categories stay in sync across open History tabs. |
+| + (heading)           | Opens the new-category dialog.                                                                                                                                 |
+| Footer                | Last sync time, warning if the last sync had an error, shortcut hints, local-only note.                                                                        |
+| Empty categories hint | Explains rules when no categories exist.                                                                                                                       |
 
 ## Toolbar
 

@@ -17,7 +17,8 @@ This file holds repo-specific rules. `CODING_STANDARDS.md` is the detailed contr
   - `content.tsx` (isolated world): hides X on History paths via `host.ts`, mounts
     `<App>` in a Shadow Root, wires the controller, bridge and storage, and follows
     navigation.
-  - `background.ts`: owns the IndexedDB archive service, validates runtime messages,
+  - `background.ts`: owns the serialized archive service (IndexedDB posts plus
+    category upsert/delete on `chrome.storage.local`), validates runtime messages, and
     opens `https://x.com/i/history` when the toolbar icon is clicked.
   - `preview.html` + `src/preview/`: unlisted demo harness with synthetic data.
 - `src/components/` — React UI: `App`, `Sidebar`, `Toolbar`, `PostList`, `PostCard`,
@@ -40,7 +41,8 @@ This file holds repo-specific rules. `CODING_STANDARDS.md` is the detailed contr
   - `sync.ts` — pure paginator with retry and completion semantics.
   - `app-store.ts` — external store (`useSyncExternalStore`).
   - `storage.ts` — `chrome.storage.local` categories and sync metadata with coercion.
-  - `host.ts` — minimal host-page CSS and history patching.
+  - `host.ts` — minimal host-page CSS and page-detach helpers. Client-side navigation
+    is announced by the MAIN-world bridge, not patched in the isolated world.
   - `shortcuts.ts` — single-key navigation.
   - `format.ts` — dates, durations, counts and X URLs.
 - `src/styles/` — `fonts.css`, `app.css` (tokens, layout, components, UI SDK layer).
@@ -74,7 +76,15 @@ Path alias `@/*` maps to `./src/*`.
 - **Storage boundaries.** Posts live in extension-origin IndexedDB and are only
   accessed through background messages (`archive-client.ts`). Categories and sync
   metadata live in `chrome.storage.local` (`storage.ts`). Never open IndexedDB from
-  content/page code.
+  content/page code. Category mutations go through the background as single deltas
+  (`categories:upsert`, `categories:delete`, `archive:toggle-category`); tabs must not
+  save a full category array or full manual-category arrays from tab memory, or two
+  tabs will overwrite each other. The background service serializes requests and each
+  IndexedDB mutation reads and writes in one readwrite transaction.
+- **Cross-tab sync.** `content.tsx` listens to `onArchiveStorageChanged` for categories
+  and sync metadata, and uses a `BroadcastChannel("memento-tabs")` signal
+  (`posts-changed`) so other tabs refresh posts from the background archive. Only send
+  the signal; never trust post payloads over the channel.
 - **Background validation.** Every runtime message goes through `isArchiveRequest`;
   every window message goes through `isUiMessage`/`isQueryDescriptor`/`isXRoute`.
   Keep allowed GraphQL operations limited to `BookmarkTimeline` and `likesQuery` and
