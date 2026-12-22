@@ -1,0 +1,18 @@
+[fmt]
+printWidth = 100
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = false
+sortImports = true
+ignorePatterns = [
+  "node_modules/**",
+  ".output/**",
+  ".wxt/**",
+  ".agents/**",
+  ".claude/**",
+  "public/icon/**",
+  "tests/fixtures/**",
+  "pnpm-lock.yaml",
+  "bun.lock",
+]

@@ -1,0 +1,97 @@
+# Memento feature contract
+
+Every control and what it does. Layout intent is in [DESIGN.md](DESIGN.md); data and
+sync behaviour are summarised here and detailed in [README.md](README.md) and
+[AGENTS.md](AGENTS.md).
+
+## Page takeover
+
+| Area                    | Behaviour                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `x.com/i/history`       | Hides X's page before first paint and mounts Memento in a Shadow Root (also `twitter.com`).                                                                  |
+| `x.com/i/history/likes` | Same, with the Likes source selected when the archive first opens.                                                                                           |
+| Other X pages           | Untouched. WXT host styles are removed and the shadow host is detached when client-side navigation leaves History; it is reattached when navigation returns. |
+| Toolbar icon            | Opens `https://x.com/i/history` in a new tab.                                                                                                                |
+
+## Sync
+
+| Control / event     | Behaviour                                                                                                                                                                                                                                                         |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto sync           | Runs after hydration when the archive is empty or any source lacks a complete success in the last five minutes.                                                                                                                                                   |
+| **Sync** button     | Runs a full sync of Bookmarks then Likes. Shows **Stop** while running.                                                                                                                                                                                           |
+| Page fetch          | Reads the embedded `BookmarkTimeline` / `likesQuery` query (id, name, variables) from the page stream, then paginates `api.x.com/graphql/<id>/<name>` with the session cookie, public web bearer and `ct0` CSRF token. 350ms between pages; one retry on 429/5xx. |
+| Embedded first page | The payload already in the page stream is merged immediately, so the first page is in the archive even if a later request fails.                                                                                                                                  |
+| Staged writes       | Each page is normalized and merged into IndexedDB through the background worker; the UI updates as pages arrive.                                                                                                                                                  |
+| Complete pass       | After a complete pagination, posts with that source that were not seen get `removedAt`. Posts seen again clear it.                                                                                                                                                |
+| Partial pass        | On error, cancellation or page cap nothing is marked removed; the source's `lastError` is stored and shown as "last sync incomplete" / "needs attention".                                                                                                         |
+| Progress            | Toolbar button shows Stop; sync strip shows current source, page and found count; sidebar footer shows the latest sync time or running state.                                                                                                                     |
+| Toast               | Success: "History synced — N posts archived". Failure: plain-language reason (signed out, rate limited, endpoint changed, network).                                                                                                                               |
+
+## Sidebar
+
+| Control               | Behaviour                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------ |
+| All posts             | Clears source and category filters; keeps search and facet filters.                                          |
+| Bookmarks / Likes     | Sets source; counts are historical (posts ever archived from that source, including removed ones).           |
+| Uncategorized         | Shows posts whose effective categories are empty.                                                            |
+| Category row          | Click selects/toggles the category; the count respects other filters. Edit button opens the category dialog. |
+| + (heading)           | Opens the new-category dialog.                                                                               |
+| Footer                | Last sync time, warning if the last sync had an error, shortcut hints, local-only note.                      |
+| Empty categories hint | Explains rules when no categories exist.                                                                     |
+
+## Toolbar
+
+| Control       | Behaviour                                                                                                                                                                                |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Heading       | Active source/category names joined with `·`, or "All posts"; edit button for an active category; post count and search phrase; "last sync incomplete" warning.                          |
+| Search        | Case-insensitive; terms are AND-ed. Searches author name/handle, post text, quoted author/text, link URLs and display URLs. `/` or `⌘K`/`Ctrl+K` focuses it. Clear button or Esc clears. |
+| Author        | Limits to one author handle; options show name, handle and count of posts matching other filters.                                                                                        |
+| Media         | All media / Has media / Video or GIF / Photo / Has links / Text only.                                                                                                                    |
+| Sort          | Newest first (default), Oldest first, Recently archived (first seen), Most liked (likes + reposts).                                                                                      |
+| Removed       | Toggle: only posts whose every recorded source is removed (no longer in Bookmarks or Likes).                                                                                             |
+| Clear filters | Resets search, author, media and Removed. Source and category stay.                                                                                                                      |
+| Sync / Stop   | Starts or cancels sync.                                                                                                                                                                  |
+
+## Post card
+
+| Element                | Behaviour                                                                                                                                                   |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Author / avatar / name | Link to the profile on X in a new tab.                                                                                                                      |
+| Relative time          | Compact `3h` style; full localized date and time on hover.                                                                                                  |
+| Source pills           | Bookmarked / Liked. Dashed with "removed" when that source no longer contains the post.                                                                     |
+| Removed pill           | "No longer on your History" when every recorded source is removed.                                                                                          |
+| Text                   | Expanded t.co links, linked URLs; URLs are shortened for display and open externally.                                                                       |
+| Quoted card            | Quoted author, time, text and first four media items.                                                                                                       |
+| Media grid             | Up to four items; image or video poster links open the original image or mp4 in a new tab; play badge and duration for videos/GIFs; `+N` tile for overflow. |
+| Link chips             | Up to three expanded link domains, opening externally.                                                                                                      |
+| Category chips         | Colored chip per effective category; × removes it for this post (adds to hidden overrides, removes manual assignment).                                      |
+| Category button        | Opens the post category popover.                                                                                                                            |
+| Metrics                | Replies, reposts and likes at last capture, with full counts in tooltips.                                                                                   |
+| Open on X              | Links to `https://x.com/<handle>/status/<id>`.                                                                                                              |
+| Click / double click   | Click selects (or deselects) the card; double-click opens the post on X.                                                                                    |
+
+## Category dialog
+
+| Element                      | Behaviour                                                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Name                         | Required (60 chars). Create button disabled while empty.                                                                                                                       |
+| Color                        | Ten swatches; selected state is visible and announced with `aria-pressed`. New categories start on the next palette color.                                                     |
+| Keywords / Authors / Domains | Comma- or newline-separated; normalized to lowercase; authors drop `@`; domains drop scheme, `www.` and path.                                                                  |
+| Live preview                 | While rules exist: number of archived posts matching them right now. With no rules, explains manual assignment (and shows manual count when editing).                          |
+| Create / Save                | Persists categories to `chrome.storage.local`, re-evaluates rules for every post immediately. If opened from a post's popover, the new category is also assigned to that post. |
+| Delete                       | Edit mode only; first click asks to confirm, second click deletes and leaves posts intact.                                                                                     |
+| Dismissal                    | Esc, backdrop click or close button.                                                                                                                                           |
+
+## Keyboard shortcuts
+
+Ignored while typing in an input/select or while the category dialog is open, except
+`⌘K`/`Ctrl+K` which always focuses search.
+
+| Key                 | Action                                                                         |
+| ------------------- | ------------------------------------------------------------------------------ |
+| `/`, `⌘K`, `Ctrl+K` | Focus and select the search box.                                               |
+| `j`, `↓`            | Select the next visible post (starts at the first).                            |
+| `k`, `↑`            | Select the previous visible post.                                              |
+| `o`, `Enter`        | Open the selected post on X (when a post is selected).                         |
+| `c`                 | Open the new-category dialog; attaches to the selected post when there is one. |
+| `Esc` (not typing)  | Deselect the selected post.                                                    |

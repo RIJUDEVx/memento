@@ -1,0 +1,68 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+  extractGraphqlPayloads,
+  extractQueries,
+  inlineScriptsFromHtml,
+  inspectTsrScripts,
+  parseTsrStream,
+} from "@/lib/tsr";
+
+describe("X TSR streams", () => {
+  test("extracts query descriptors from a seroval router without running it", () => {
+    const script = `(self.$R=self.$R||{})["tsr"]=[];$_TSR.router=($R=>$R[0]={manifest:void 0,matches:[{l:{bookmarksQuery:$R[2]={id:"abc123",name:"BookmarkTimeline",variables:$R[3]={count:20,cursor:null,featureOn:!0,featureOff:!1}}}}]})($R["tsr"]);`;
+    const router = parseTsrStream([script]);
+    const queries = extractQueries(router);
+    expect(queries).toEqual({
+      bookmarks: {
+        id: "abc123",
+        name: "BookmarkTimeline",
+        variables: { count: 20, cursor: null, featureOn: true, featureOff: false },
+      },
+    });
+  });
+
+  test("extracts likesQuery as well", () => {
+    const script = `($_TSR.router=($R=>$R[0]={matches:[{likesQuery:{id:"likesId",name:"likesQuery",variables:{userId:"42",count:20,cursor:null}}}]})($R["tsr"]));`;
+    const queries = extractQueries(parseTsrStream([script]));
+    expect(queries.likes).toEqual({
+      id: "likesId",
+      name: "likesQuery",
+      variables: { userId: "42", count: 20, cursor: null },
+    });
+  });
+
+  test("extracts serialized GraphQL payload strings from inline scripts", () => {
+    const payload = { data: { bookmark_timeline_v2: { timeline: { instructions: [] } } } };
+    const literal = JSON.stringify(JSON.stringify(payload));
+    const script = `($R=>$R[30].next($R[31]={kind:1,key:"abc",result:$R[32]={kind:0,value:${literal}}}))($R["tsr"]);`;
+    const payloads = extractGraphqlPayloads([script, 'const note = "value:\\"{not json}\\"";']);
+    expect(payloads).toEqual([payload]);
+  });
+
+  test("ignores non-GraphQL strings and malformed JSON", () => {
+    const payloads = extractGraphqlPayloads([
+      'value:"not json"',
+      'value:"{\\"data\\": broken}"',
+      'value:"{\\"hello\\": 1}"',
+    ]);
+    expect(payloads).toEqual([]);
+  });
+
+  test("reads inline scripts from fetched HTML and skips external scripts", () => {
+    const html = `<html><head><script src="/app.js"></script></head><body><script>window.a = 1;</script><script type="module">window.b = "x";</script></body></html>`;
+    expect(inlineScriptsFromHtml(html)).toEqual(["window.a = 1;", 'window.b = "x";']);
+  });
+
+  test("inspects combined scripts for queries and payloads", () => {
+    const payload = { data: { likes: { timeline: { instructions: [] } } } };
+    const router = `$_TSR.router=($R=>$R[0]={likesQuery:{id:"likes1",name:"likesQuery",variables:{userId:"7",count:20}}})($R["tsr"]);`;
+    const value = `value:${JSON.stringify(JSON.stringify(payload))}`;
+    const inspection = inspectTsrScripts([
+      router,
+      `($R=>$R[1].next($R[2]={result:${value}}))($R["tsr"]);`,
+    ]);
+    expect(inspection.queries.likes?.id).toBe("likes1");
+    expect(inspection.payloads).toEqual([payload]);
+  });
+});

@@ -1,0 +1,473 @@
+import { type AppState, type AppStore, mergePostLists } from "./app-store";
+import { type PageResult, ROUTE_FOR_SOURCE, type RouteResult, type XRoute } from "./bridge";
+import {
+  cleanAuthorTerm,
+  cleanDomainTerm,
+  cleanList,
+  derivePosts,
+  selectDerived,
+  setCategory,
+} from "./categorize";
+import { describeSyncError, syncSource } from "./sync";
+import { parseTimelinePayload, timelineSource } from "./timeline";
+import {
+  type ArchiveQuery,
+  type Category,
+  CATEGORY_COLORS,
+  type CategoryColor,
+  EMPTY_SYNC_META,
+  IDLE_SYNC_PROGRESS,
+  type Post,
+  type PostContent,
+  type QueryDescriptor,
+  SOURCE_IDS,
+  type SourceId,
+  type SyncMeta,
+} from "./types";
+
+export interface ArchiveBackend {
+  allPosts(): Promise<Post[]>;
+  merge(source: SourceId, tweets: readonly PostContent[], now: number): Promise<Post[]>;
+  markRemoved(source: SourceId, seenIds: readonly string[], now: number): Promise<Post[]>;
+  setCategories(
+    postId: string,
+    manualCategories: readonly string[],
+    hiddenCategories: readonly string[],
+  ): Promise<Post[]>;
+  loadCategories(): Promise<Category[]>;
+  saveCategories(categories: readonly Category[]): Promise<void>;
+  loadSyncMeta(): Promise<SyncMeta>;
+  saveSyncMeta(meta: SyncMeta): Promise<void>;
+}
+
+export interface SyncBridge {
+  fetchPage(query: QueryDescriptor): Promise<PageResult>;
+  fetchRoute(route: XRoute): Promise<RouteResult>;
+}
+
+export interface CategoryInput {
+  name: string;
+  color: CategoryColor;
+  keywords: string[];
+  authors: string[];
+  domains: string[];
+}
+
+export interface ControllerOptions {
+  store: AppStore;
+  backend: ArchiveBackend;
+  bridge?: SyncBridge;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  autoSync?: boolean;
+  autoSyncStaleMs?: number;
+  syncDelayMs?: number;
+  openExternal?: (url: string) => void;
+  newId?: () => string;
+}
+
+export interface ArchiveController {
+  readonly store: AppStore;
+  readonly canSync: boolean;
+  init(): Promise<void>;
+  sync(): Promise<void>;
+  cancelSync(): void;
+  setQuery(patch: Partial<ArchiveQuery>): void;
+  clearFilters(): void;
+  showAllPosts(): void;
+  selectPost(id: string | null): void;
+  moveSelection(delta: number): void;
+  openSelected(): void;
+  openCategoryDialog(category?: Category | null, attachToPostId?: string | null): void;
+  closeCategoryDialog(): void;
+  saveCategory(input: CategoryInput): Promise<void>;
+  deleteCategory(id: string): Promise<void>;
+  togglePostCategory(postId: string, categoryId: string, assigned: boolean): Promise<void>;
+  dismissToast(): void;
+  ingestContext(queries: Partial<Record<SourceId, QueryDescriptor>>): void;
+  ingestPayload(payload: unknown): Promise<void>;
+  dispose(): void;
+}
+
+const DEFAULT_STALE_MS = 5 * 60 * 1000;
+
+function cloneSyncMeta(meta: SyncMeta): SyncMeta {
+  return {
+    bookmarks: { ...meta.bookmarks },
+    likes: { ...meta.likes },
+  };
+}
+
+function defaultId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function postUrl(post: Pick<Post, "id" | "author">): string {
+  return `https://x.com/${post.author.handle}/status/${post.id}`;
+}
+
+export function createController(options: ControllerOptions): ArchiveController {
+  const { store, backend, bridge } = options;
+  const now = options.now ?? Date.now;
+  const openExternal =
+    options.openExternal ??
+    ((url: string) => {
+      window.open(url, "_blank", "noopener,noreferrer");
+    });
+  const newId = options.newId ?? defaultId;
+  const autoSyncStaleMs = options.autoSyncStaleMs ?? DEFAULT_STALE_MS;
+
+  let syncSignal: { aborted: boolean } | null = null;
+  let toastSeq = 0;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
+
+  const showToast = (kind: "info" | "success" | "error", message: string, duration = 3500) => {
+    toastSeq += 1;
+    const id = toastSeq;
+    if (toastTimer) clearTimeout(toastTimer);
+    store.update({ toast: { id, kind, message } });
+    toastTimer = setTimeout(() => {
+      if (store.getSnapshot().toast?.id === id) store.update({ toast: null });
+    }, duration);
+  };
+
+  const ingestContext = (queries: Partial<Record<SourceId, QueryDescriptor>>) => {
+    const existing = store.getSnapshot().queries;
+    const next = { ...existing, ...queries };
+    const changed = (Object.keys(queries) as SourceId[]).some(
+      (source) => queries[source] && existing[source]?.id !== queries[source]?.id,
+    );
+    if (changed) store.update({ queries: next });
+  };
+
+  const ingestPayload = async (payload: unknown): Promise<void> => {
+    const source = timelineSource(payload);
+    if (!source) return;
+    const { tweets } = parseTimelinePayload(payload);
+    if (tweets.length === 0) return;
+    try {
+      const merged = await backend.merge(source, tweets, now());
+      store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
+    } catch {
+      // Initial page data is best effort; sync reports its own errors.
+    }
+  };
+
+  const ensureQuery = async (source: SourceId): Promise<QueryDescriptor | null> => {
+    const existing = store.getSnapshot().queries[source];
+    if (existing) return existing;
+    if (!bridge) return null;
+    const result = await bridge.fetchRoute(ROUTE_FOR_SOURCE[source]);
+    if (!result.ok) return null;
+    ingestContext(result.queries);
+    for (const payload of result.payloads) await ingestPayload(payload);
+    return store.getSnapshot().queries[source] ?? null;
+  };
+
+  const shouldAutoSync = (state: AppState, stamp: number): boolean => {
+    if (state.posts.length === 0) return true;
+    return SOURCE_IDS.some((source) => {
+      const meta = state.syncMeta?.[source];
+      return (
+        !meta ||
+        !meta.complete ||
+        meta.lastSuccessAt === null ||
+        stamp - meta.lastSuccessAt > autoSyncStaleMs
+      );
+    });
+  };
+
+  const sync = async (): Promise<void> => {
+    const initial = store.getSnapshot();
+    if (initial.progress.running || !bridge || disposed) return;
+    const signal = { aborted: false };
+    syncSignal = signal;
+    let meta = cloneSyncMeta(initial.syncMeta ?? EMPTY_SYNC_META);
+    const errors: string[] = [];
+    let syncedAny = false;
+
+    store.update({
+      progress: { running: true, source: null, page: 0, found: 0, message: "Starting sync…" },
+    });
+
+    try {
+      for (const source of SOURCE_IDS) {
+        if (signal.aborted) break;
+        const label = source === "bookmarks" ? "Bookmarks" : "Likes";
+        store.update({
+          progress: { running: true, source, page: 0, found: 0, message: `Syncing ${label}…` },
+        });
+        const query = await ensureQuery(source);
+        if (signal.aborted) break;
+        if (!query) {
+          const message = `Could not reach X's ${label} list. Reload x.com and try again.`;
+          errors.push(message);
+          meta = {
+            ...meta,
+            [source]: { ...meta[source], lastAttemptAt: now(), lastError: message },
+          };
+          await backend.saveSyncMeta(meta);
+          store.update({ syncMeta: meta });
+          continue;
+        }
+
+        const attemptAt = now();
+        meta = {
+          ...meta,
+          [source]: { ...meta[source], lastAttemptAt: attemptAt, lastError: null },
+        };
+        await backend.saveSyncMeta(meta);
+        store.update({ syncMeta: meta });
+
+        const result = await syncSource({
+          source,
+          query,
+          signal,
+          delayMs: options.syncDelayMs ?? 350,
+          sleep: options.sleep,
+          fetchPage: (request) =>
+            bridge.fetchPage({ id: query.id, name: query.name, variables: request.variables }),
+          onPage: async (tweets) => {
+            const merged = await backend.merge(source, tweets, now());
+            store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
+          },
+          onProgress: ({ page, found }) => {
+            const current = store.getSnapshot().progress;
+            if (!current.running) return;
+            store.update({ progress: { ...current, page, found } });
+          },
+        });
+
+        if (signal.aborted) break;
+
+        if (result.ok && result.complete) {
+          const finishedAt = now();
+          const removed = await backend.markRemoved(source, result.seenIds, finishedAt);
+          store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
+          meta = {
+            ...meta,
+            [source]: {
+              lastAttemptAt: attemptAt,
+              lastSuccessAt: finishedAt,
+              complete: true,
+              lastError: null,
+            },
+          };
+          syncedAny = true;
+        } else {
+          const message = describeSyncError(result.status, result.error ?? "Sync failed");
+          errors.push(message);
+          meta = {
+            ...meta,
+            [source]: {
+              ...meta[source],
+              lastAttemptAt: attemptAt,
+              complete: false,
+              lastError: message,
+            },
+          };
+        }
+        await backend.saveSyncMeta(meta);
+        store.update({ syncMeta: meta });
+      }
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : "Sync failed");
+    } finally {
+      syncSignal = null;
+      if (!disposed) store.update({ progress: IDLE_SYNC_PROGRESS });
+    }
+
+    if (disposed) return;
+    if (signal.aborted) {
+      showToast("info", "Sync stopped", 2500);
+      return;
+    }
+    const count = store.getSnapshot().posts.length;
+    if (errors.length > 0) {
+      showToast("error", errors[0], 6500);
+    } else if (syncedAny) {
+      showToast("success", `History synced — ${count} ${count === 1 ? "post" : "posts"} archived`);
+    }
+  };
+
+  const controller: ArchiveController = {
+    store,
+    canSync: Boolean(bridge),
+    ingestContext,
+    ingestPayload,
+
+    async init() {
+      try {
+        const [posts, categories, syncMeta] = await Promise.all([
+          backend.allPosts(),
+          backend.loadCategories(),
+          backend.loadSyncMeta(),
+        ]);
+        store.update({ posts, categories, syncMeta, ready: true, loadError: null });
+      } catch (error) {
+        store.update({
+          ready: true,
+          loadError: error instanceof Error ? error.message : "Could not open the local archive",
+        });
+        return;
+      }
+      const state = store.getSnapshot();
+      if (options.autoSync && bridge && shouldAutoSync(state, now())) {
+        void sync();
+      }
+    },
+
+    sync,
+
+    cancelSync() {
+      if (syncSignal) syncSignal.aborted = true;
+    },
+
+    setQuery(patch) {
+      const state = store.getSnapshot();
+      store.update({ query: { ...state.query, ...patch }, selectedPostId: null });
+    },
+
+    clearFilters() {
+      const state = store.getSnapshot();
+      store.update({
+        query: { ...state.query, search: "", author: "", media: "any", removedOnly: false },
+        selectedPostId: null,
+      });
+    },
+
+    showAllPosts() {
+      const state = store.getSnapshot();
+      store.update({
+        query: { ...state.query, source: "all", category: "all" },
+        selectedPostId: null,
+      });
+    },
+
+    selectPost(id) {
+      store.update({ selectedPostId: id });
+    },
+
+    moveSelection(delta) {
+      const state = store.getSnapshot();
+      if (state.dialog) return;
+      const visible = selectDerived(derivePosts(state.posts, state.categories), state.query).map(
+        (item) => item.post.id,
+      );
+      if (visible.length === 0) return;
+      const current = state.selectedPostId ? visible.indexOf(state.selectedPostId) : -1;
+      let next: number;
+      if (current === -1) next = delta > 0 ? 0 : visible.length - 1;
+      else next = Math.min(visible.length - 1, Math.max(0, current + delta));
+      if (visible[next] !== state.selectedPostId) store.update({ selectedPostId: visible[next] });
+    },
+
+    openSelected() {
+      const state = store.getSnapshot();
+      const post = state.selectedPostId
+        ? state.posts.find((item) => item.id === state.selectedPostId)
+        : undefined;
+      if (post) openExternal(postUrl(post));
+    },
+
+    openCategoryDialog(category = null, attachToPostId = null) {
+      store.update({ dialog: { editing: category, attachToPostId } });
+    },
+
+    closeCategoryDialog() {
+      store.update({ dialog: null });
+    },
+
+    async saveCategory(input) {
+      const state = store.getSnapshot();
+      const dialog = state.dialog;
+      const name = input.name.trim();
+      if (!name) return;
+      const color = (CATEGORY_COLORS as readonly string[]).includes(input.color)
+        ? input.color
+        : "violet";
+      const keywords = cleanList(input.keywords);
+      const authors = cleanList(input.authors.map(cleanAuthorTerm));
+      const domains = cleanList(input.domains.map(cleanDomainTerm));
+      const editing = dialog?.editing ?? null;
+      let category: Category;
+      let categories: Category[];
+      if (editing) {
+        category = { ...editing, name, color, keywords, authors, domains };
+        categories = state.categories.map((item) => (item.id === editing.id ? category : item));
+      } else {
+        category = {
+          id: `cat-${newId()}`,
+          name,
+          color,
+          keywords,
+          authors,
+          domains,
+          createdAt: now(),
+        };
+        categories = [...state.categories, category];
+      }
+      store.update({ categories, dialog: null });
+      await backend.saveCategories(categories);
+      if (dialog?.attachToPostId) {
+        await controller.togglePostCategory(dialog.attachToPostId, category.id, true);
+      }
+      showToast("success", editing ? "Category updated" : `Category “${category.name}” created`);
+    },
+
+    async deleteCategory(id) {
+      const state = store.getSnapshot();
+      const categories = state.categories.filter((item) => item.id !== id);
+      const query =
+        state.query.category === id ? { ...state.query, category: "all" as const } : state.query;
+      store.update({ categories, dialog: null, query });
+      await backend.saveCategories(categories);
+      showToast("success", "Category deleted");
+    },
+
+    async togglePostCategory(postId, categoryId, assigned) {
+      const state = store.getSnapshot();
+      const previous = state.posts.find((post) => post.id === postId);
+      if (!previous) return;
+      const updated = setCategory(previous, categoryId, assigned);
+      store.update((current) => ({
+        posts: current.posts.map((post) => (post.id === postId ? updated : post)),
+      }));
+      try {
+        const saved = await backend.setCategories(
+          postId,
+          updated.manualCategories,
+          updated.hiddenCategories,
+        );
+        store.update((current) => ({ posts: mergePostLists(current.posts, saved) }));
+      } catch (error) {
+        store.update((current) => ({
+          posts: current.posts.map((post) => (post.id === postId ? previous : post)),
+        }));
+        showToast(
+          "error",
+          error instanceof Error ? error.message : "Could not save that category change",
+        );
+      }
+    },
+
+    dismissToast() {
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = null;
+      store.update({ toast: null });
+    },
+
+    dispose() {
+      disposed = true;
+      if (syncSignal) syncSignal.aborted = true;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = null;
+    },
+  };
+
+  return controller;
+}
