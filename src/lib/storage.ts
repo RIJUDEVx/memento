@@ -1,0 +1,103 @@
+import { browser } from "wxt/browser";
+
+import {
+  type Category,
+  CATEGORY_COLORS,
+  type CategoryColor,
+  EMPTY_SYNC_META,
+  SOURCE_IDS,
+  type SourceId,
+  type SyncMeta,
+  type SyncSourceMeta,
+} from "./types";
+
+export const CATEGORIES_KEY = "memento:categories";
+export const SYNC_KEY = "memento:sync";
+
+const stringList = (value: unknown): string[] =>
+  Array.isArray(value)
+    ? value
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean)
+    : [];
+
+function isCategoryColor(value: unknown): value is CategoryColor {
+  return typeof value === "string" && (CATEGORY_COLORS as readonly string[]).includes(value);
+}
+
+export function coerceCategories(value: unknown): Category[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const categories: Category[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "object" || raw === null) continue;
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id.trim() : "";
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    categories.push({
+      id,
+      name: name.slice(0, 60),
+      color: isCategoryColor(item.color) ? item.color : "violet",
+      keywords: stringList(item.keywords).map((term) => term.toLowerCase()),
+      authors: stringList(item.authors).map((term) => term.toLowerCase().replace(/^@+/, "")),
+      domains: stringList(item.domains).map((term) => term.toLowerCase()),
+      createdAt: typeof item.createdAt === "number" ? item.createdAt : 0,
+    });
+  }
+  return categories;
+}
+
+function coerceSourceMeta(value: unknown): SyncSourceMeta {
+  const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const time = (input: unknown): number | null =>
+    typeof input === "number" && Number.isFinite(input) ? input : null;
+  return {
+    lastAttemptAt: time(raw.lastAttemptAt),
+    lastSuccessAt: time(raw.lastSuccessAt),
+    complete: raw.complete === true,
+    lastError: typeof raw.lastError === "string" && raw.lastError ? raw.lastError : null,
+  };
+}
+
+export function coerceSyncMeta(value: unknown): SyncMeta {
+  const raw = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+  const meta = {} as Record<SourceId, SyncSourceMeta>;
+  for (const source of SOURCE_IDS) meta[source] = coerceSourceMeta(raw[source]);
+  return meta as SyncMeta;
+}
+
+export async function loadCategories(): Promise<Category[]> {
+  const result = await browser.storage.local.get(CATEGORIES_KEY);
+  return coerceCategories(result[CATEGORIES_KEY]);
+}
+
+export async function saveCategories(categories: readonly Category[]): Promise<void> {
+  await browser.storage.local.set({ [CATEGORIES_KEY]: categories });
+}
+
+export async function loadSyncMeta(): Promise<SyncMeta> {
+  const result = await browser.storage.local.get(SYNC_KEY);
+  return result[SYNC_KEY] === undefined ? EMPTY_SYNC_META : coerceSyncMeta(result[SYNC_KEY]);
+}
+
+export async function saveSyncMeta(meta: SyncMeta): Promise<void> {
+  await browser.storage.local.set({ [SYNC_KEY]: meta });
+}
+
+export function onArchiveStorageChanged(
+  callback: (change: { categories?: Category[]; sync?: SyncMeta }) => void,
+): () => void {
+  const listener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => {
+    if (areaName !== "local") return;
+    const change: { categories?: Category[]; sync?: SyncMeta } = {};
+    if (changes[CATEGORIES_KEY])
+      change.categories = coerceCategories(changes[CATEGORIES_KEY].newValue);
+    if (changes[SYNC_KEY]) change.sync = coerceSyncMeta(changes[SYNC_KEY].newValue);
+    if (change.categories !== undefined || change.sync !== undefined) callback(change);
+  };
+  browser.storage.onChanged.addListener(listener);
+  return () => browser.storage.onChanged.removeListener(listener);
+}

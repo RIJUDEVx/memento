@@ -1,0 +1,97 @@
+import { useMemo } from "react";
+
+import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
+import BrandMark from "@/components/BrandMark";
+import CategoryDialog from "@/components/CategoryDialog";
+import PostList from "@/components/PostList";
+import Sidebar from "@/components/Sidebar";
+import Toast from "@/components/Toast";
+import Toolbar from "@/components/Toolbar";
+import { derivePosts, facetCounts, selectDerived } from "@/lib/categorize";
+import type { ArchiveController } from "@/lib/controller";
+
+function SyncStrip() {
+  const { progress } = useAppState();
+  if (!progress.running) return null;
+  return (
+    <div className="sync-strip" role="status" aria-live="polite">
+      <span className="spinner" aria-hidden="true" />
+      <span className="sync-strip-text">
+        {progress.message ?? "Syncing…"}
+        {progress.page > 0
+          ? ` · page ${progress.page} · ${progress.found} ${progress.found === 1 ? "post" : "posts"} found`
+          : ""}
+      </span>
+      <span className="sync-bar" aria-hidden="true">
+        <span className="sync-bar-fill" />
+      </span>
+    </div>
+  );
+}
+
+function Shell() {
+  const controller = useController();
+  const state = useAppState();
+  const derived = useMemo(
+    () => derivePosts(state.posts, state.categories),
+    [state.posts, state.categories],
+  );
+  const visible = useMemo(() => selectDerived(derived, state.query), [derived, state.query]);
+  const facets = useMemo(() => facetCounts(derived, state.query), [derived, state.query]);
+
+  if (!state.ready) {
+    return (
+      <div className="memento-root boot" tabIndex={-1}>
+        <div className="boot-card">
+          <BrandMark size={44} />
+          <p>Opening your archive…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (state.loadError) {
+    return (
+      <div className="memento-root boot" tabIndex={-1}>
+        <div className="boot-card">
+          <BrandMark size={44} />
+          <h2>Could not open the archive</h2>
+          <p>{state.loadError}</p>
+          <button type="button" className="btn btn-primary" onClick={() => void controller.init()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="memento-root" tabIndex={-1}>
+      <Sidebar facets={facets} />
+      <div className="workspace">
+        <div className="top-area">
+          <Toolbar facets={facets} visibleCount={visible.length} />
+          <SyncStrip />
+        </div>
+        <div className="feed-scroll">
+          <PostList visible={visible} />
+        </div>
+      </div>
+      {state.dialog ? (
+        <CategoryDialog
+          key={state.dialog.editing?.id ?? `new-${state.dialog.attachToPostId ?? ""}`}
+          dialog={state.dialog}
+        />
+      ) : null}
+      <Toast />
+    </div>
+  );
+}
+
+export default function App({ controller }: { controller: ArchiveController }) {
+  return (
+    <ControllerProvider controller={controller}>
+      <Shell />
+    </ControllerProvider>
+  );
+}
