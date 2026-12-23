@@ -154,7 +154,9 @@ function estimatePostHeight(post: DerivedPost["post"]): number {
   const lines = text
     ? text.split("\n").reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / 88)), 0)
     : 0;
-  let height = 118 + lines * 22;
+  // Most cards mount collapsed (6-line clamp), so cap the estimate there;
+  // expanded cards re-measure to their real height when opened.
+  let height = 118 + Math.min(lines, 8) * 22;
   if (post.quoted) {
     const qLines = Math.max(1, Math.ceil((post.quoted.text.length || 1) / 92));
     height += 74 + qLines * 20;
