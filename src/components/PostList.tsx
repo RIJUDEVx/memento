@@ -1,4 +1,5 @@
-import { useCallback, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { type RefObject, useCallback } from "react";
 
 import { useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -8,36 +9,43 @@ import { hasActiveFilters } from "@/lib/app-store";
 import type { DerivedPost } from "@/lib/categorize";
 import type { Category } from "@/lib/types";
 
-const PAGE_SIZE = 60;
-
 export default function PostList({
   visible,
   categories,
+  scrollRef,
 }: {
   visible: DerivedPost[];
   categories: readonly Category[];
+  scrollRef: RefObject<HTMLDivElement | null>;
 }) {
   const controller = useController();
   const state = useAppState();
-  const [limit, setLimit] = useState(PAGE_SIZE);
 
-  const loadMore = useCallback(() => {
-    setLimit((current) => Math.min(current + PAGE_SIZE, visible.length));
-  }, [visible.length]);
+  const virtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 340,
+    overscan: 6,
+    getItemKey: (index) => visible[index].post.id,
+  });
 
-  const sentinelRef = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (!node) return;
-      const observer = new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) loadMore();
-        },
-        { rootMargin: "800px 0px" },
-      );
-      observer.observe(node);
-      return () => observer.disconnect();
+  const selectedIndex = state.selectedPostId
+    ? visible.findIndex((item) => item.post.id === state.selectedPostId)
+    : -1;
+
+  // Callback-ref identity changes when the selection changes, so React re-runs
+  // it after render; use that moment to bring the selected row into view.
+  const innerRef = useCallback(
+    (node: HTMLUListElement | null) => {
+      if (!node || selectedIndex < 0) return;
+      const items = virtualizer.getVirtualItems();
+      const first = items[0]?.index ?? -1;
+      const last = items[items.length - 1]?.index ?? -1;
+      if (selectedIndex < first || selectedIndex > last) {
+        virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+      }
     },
-    [loadMore],
+    [selectedIndex, virtualizer],
   );
 
   if (state.posts.length === 0) {
@@ -106,27 +114,31 @@ export default function PostList({
     );
   }
 
-  const selectedIndex = state.selectedPostId
-    ? visible.findIndex((item) => item.post.id === state.selectedPostId)
-    : -1;
-  const effectiveLimit = Math.max(limit, selectedIndex >= 0 ? selectedIndex + 1 : 0);
-  const shown = visible.slice(0, effectiveLimit);
   return (
-    <>
-      <ul className="feed" aria-label="Archived bookmarks">
-        {shown.map((derived) => (
-          <li key={derived.post.id}>
+    <ul
+      ref={innerRef}
+      className="feed feed-virtual"
+      aria-label="Archived bookmarks"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualizer.getVirtualItems().map((virtualRow) => {
+        const derived = visible[virtualRow.index];
+        return (
+          <li
+            key={virtualRow.key}
+            ref={virtualizer.measureElement}
+            data-index={virtualRow.index}
+            className="feed-row"
+            style={{ transform: `translateY(${virtualRow.start}px)` }}
+          >
             <PostCard
               derived={derived}
               categories={categories}
               selected={state.selectedPostId === derived.post.id}
             />
           </li>
-        ))}
-      </ul>
-      {effectiveLimit < visible.length ? (
-        <div ref={sentinelRef} className="feed-sentinel" aria-hidden="true" />
-      ) : null}
-    </>
+        );
+      })}
+    </ul>
   );
 }

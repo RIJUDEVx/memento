@@ -27,8 +27,9 @@ uses the X session already in your browser, and keeps everything in local browse
   You can also add or remove any post by hand; manual choices win over rules.
 - **Built for getting through a list.** A category rail with live counts, full-text
   search across text and links, author and media filters, a removed-only view, sort
-  options and single-key keyboard navigation. The feed renders in pages of 60 as you
-  scroll, so large archives stay responsive.
+  options and single-key keyboard navigation. The feed is virtualized (only the
+  visible cards and a small overscan are in the DOM), so a 10k-post archive scrolls
+  like a short one.
 - **Local by construction.** The archive lives in IndexedDB on the extension's own
   origin, categories in `chrome.storage.local`, and nothing is sent anywhere except
   read-only requests to X for your own History.
@@ -80,17 +81,17 @@ uses the X session already in your browser, and keeps everything in local browse
 
 ## Tech stack
 
-| Concern             | Choice                                                                |
-| ------------------- | --------------------------------------------------------------------- |
-| Extension framework | WXT 0.21 (Manifest V3)                                                |
-| UI                  | React 19, `@ui-sdk/react` and `@ui-sdk/core` for dialog and popover   |
-| Icons               | Hugeicons (`@hugeicons/core-free-icons`)                              |
-| Styling isolation   | WXT `createShadowRootUi` (Shadow DOM)                                 |
-| Archive storage     | IndexedDB on the extension origin, owned by the background worker     |
-| Settings storage    | `chrome.storage.local` for categories and sync metadata               |
-| Data source         | X's TanStack Start stream, then `api.x.com` GraphQL History timelines |
-| Fonts               | Inter and Geist Mono, bundled via Fontsource                          |
-| Tooling             | Bun (`bun lint`, `bun fmt`, `bun test`), oxlint, TypeScript, Husky    |
+| Concern             | Choice                                                                       |
+| ------------------- | ---------------------------------------------------------------------------- |
+| Extension framework | WXT 0.21 (Manifest V3)                                                       |
+| UI                  | React 19, `@ui-sdk/react`/`@ui-sdk/core` (dialog, popover), TanStack Virtual |
+| Icons               | Hugeicons (`@hugeicons/core-free-icons`)                                     |
+| Styling isolation   | WXT `createShadowRootUi` (Shadow DOM)                                        |
+| Archive storage     | IndexedDB on the extension origin, owned by the background worker            |
+| Settings storage    | `chrome.storage.local` for categories and sync metadata                      |
+| Data source         | X's TanStack Start stream, then `api.x.com` GraphQL History timelines        |
+| Fonts               | Inter and Geist Mono, bundled via Fontsource                                 |
+| Tooling             | Bun (`bun lint`, `bun fmt`, `bun test`), oxlint, TypeScript, Husky           |
 
 ## Getting started
 

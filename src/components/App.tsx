@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 
 import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -32,6 +32,7 @@ function SyncStrip() {
 function Shell() {
   const controller = useController();
   const state = useAppState();
+  const feedScrollRef = useRef<HTMLDivElement>(null);
   const derived = useMemo(
     () => derivePosts(state.posts, state.categories),
     [state.posts, state.categories],
@@ -73,12 +74,12 @@ function Shell() {
           <Toolbar facets={facets} visibleCount={visible.length} />
           <SyncStrip />
         </div>
-        <div className="feed-scroll">
-          <PostList
-            key={`${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`}
-            visible={visible}
-            categories={state.categories}
-          />
+        <div
+          className="feed-scroll"
+          ref={feedScrollRef}
+          key={`${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`}
+        >
+          <PostList visible={visible} categories={state.categories} scrollRef={feedScrollRef} />
         </div>
       </div>
       {state.dialog ? (

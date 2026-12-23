@@ -24,9 +24,10 @@ and swatches.
   filters when any facet filter is active, and Sync / Stop.
 - **Sync strip.** Appears under the toolbar only while a sync is running. Shows the
   current page number and found count with an indeterminate bar.
-- **Feed.** Single-column cards capped at 860px wide, rendered in pages of 60 as the
-  reader scrolls. Each card is the complete post; there is no separate detail pane,
-  because the archived post is the unit of reading.
+- **Feed.** Single-column cards capped at 860px wide, virtualized with TanStack
+  Virtual: only the visible cards plus an overscan of dynamic-height rows are mounted,
+  with measured heights kept per post. Each mounted card is the complete post; there is
+  no separate detail pane, because the archived post is the unit of reading.
 
 Below 900px the sidebar becomes a horizontal scroll strip at the top and the feed
 scrolls underneath.
