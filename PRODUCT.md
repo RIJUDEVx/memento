@@ -58,7 +58,9 @@ page script interfere with the UI. Memento refuses all of them.
   and edit; live match preview.
 - Source, category, search, author, media and removed filters; four sort orders;
   faceted counts; keyboard navigation.
-- Clicking the toolbar icon opens X History.
+- Clicking the toolbar icon opens a popup with an Enable Memento switch (stored in
+  `chrome.storage.local`) and an Open Bookmarks shortcut. Turning it off restores X's
+  own History page immediately; no reload is needed.
 
 ## Non-goals
 

@@ -35,7 +35,7 @@ After a build, inspect `.output/chrome-mv3/manifest.json`:
   `content-scripts/bridge.js` with `"world": "MAIN"`, and `content-scripts/content.js`
   (isolated).
 - `background.service_worker` is `background.js`.
-- `action` has no `default_popup`; clicking it is handled by the background worker.
+- `action.default_popup` points at `popup.html` (the on/off switch); the background worker's click handler is only a fallback and does not fire while a popup is set.
 - Icons point at `/icon/16.png`, `/icon/32.png`, `/icon/48.png`, `/icon/128.png`.
 
 No `cookies`, `tabs`, `scripting`, `webRequest` or external host permissions should
@@ -80,8 +80,8 @@ hidden.
 
 - **Archive:** IndexedDB `memento-archive` (object store `posts`) on the extension
   origin, written only by the background service worker.
-- **Categories / sync metadata:** `chrome.storage.local` keys `memento:categories` and
-  `memento:sync`. Categories are mutated only by the background service; open History
+- **Categories / sync metadata / on-off switch:** `chrome.storage.local` keys
+  `memento:categories`, `memento:sync` and `memento:settings`. Categories are mutated only by the background service; open History
   tabs follow storage changes and refresh posts when another tab signals a change.
 - **Reset:** remove the extension from `chrome://extensions` (or clear its extension
   data). There is no in-app delete-all button yet.

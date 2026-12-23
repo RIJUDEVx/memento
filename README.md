@@ -32,7 +32,9 @@ uses the X session already in your browser, and keeps everything in local browse
   like a short one.
 - **Local by construction.** The archive lives in IndexedDB on the extension's own
   origin, categories in `chrome.storage.local`, and nothing is sent anywhere except
-  read-only requests to X for your own History.
+  read-only requests to X for your own History. Click the toolbar icon for a popup
+  with an **Enable Memento** switch and an Open Bookmarks shortcut; turning it off
+  immediately restores X's own History page.
 
 ## What it does today
 
@@ -211,11 +213,12 @@ next Sync.
 
 ### What is stored where
 
-| Data                                             | Location                                                             |
-| ------------------------------------------------ | -------------------------------------------------------------------- |
-| Archived posts and their manual category state   | IndexedDB `memento-archive`, object store `posts` (extension origin) |
-| Categories and their rules                       | `chrome.storage.local` key `memento:categories`                      |
-| Last attempt / success / completeness per source | `chrome.storage.local` key `memento:sync`                            |
+| Data                                             | Location                                                                  |
+| ------------------------------------------------ | ------------------------------------------------------------------------- |
+| Archived posts and their manual category state   | IndexedDB `memento-archive`, object store `posts` (extension origin)      |
+| Categories and their rules                       | `chrome.storage.local` key `memento:categories`                           |
+| Enable/disable switch                            | `chrome.storage.local` key `memento:settings` (`{ enabled }`, default on) |
+| Last attempt / success / completeness per source | `chrome.storage.local` key `memento:sync`                                 |
 
 ## Privacy and limitations
 

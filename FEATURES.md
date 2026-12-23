@@ -6,12 +6,13 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 
 ## Page takeover
 
-| Area                    | Behaviour                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `x.com/i/history`       | Hides X's page before first paint and mounts Memento in a Shadow Root (also `twitter.com`).                                                                  |
-| `x.com/i/history/likes` | Left untouched. Memento is Bookmarks-only and does not take over the Likes page.                                                                             |
-| Other X pages           | Untouched. WXT host styles are removed and the shadow host is detached when client-side navigation leaves History; it is reattached when navigation returns. |
-| Toolbar icon            | Opens `https://x.com/i/history` in a new tab.                                                                                                                |
+| Area                    | Behaviour                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x.com/i/history`       | Hides X's page before first paint and mounts Memento in a Shadow Root (also `twitter.com`).                                                                                |
+| `x.com/i/history/likes` | Left untouched. Memento is Bookmarks-only and does not take over the Likes page.                                                                                           |
+| Other X pages           | Untouched. WXT host styles are removed and the shadow host is detached when client-side navigation leaves History; it is reattached when navigation returns.               |
+| Toolbar icon            | Opens the Memento popup (on/off switch + Open Bookmarks).                                                                                                                  |
+| Popup                   | **Enable Memento** turns the takeover on/off everywhere. Off removes Memento and restores X's own page without reloading; the setting (`memento:settings`) defaults to on. |
 
 ## Sync
 

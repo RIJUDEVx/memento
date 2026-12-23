@@ -75,7 +75,8 @@ Path alias `@/*` maps to `./src/*`.
   `referrerPolicy="no-referrer"`.
 - **Storage boundaries.** Posts live in extension-origin IndexedDB and are only
   accessed through background messages (`archive-client.ts`). Categories and sync
-  metadata live in `chrome.storage.local` (`storage.ts`). Never open IndexedDB from
+  metadata and the on/off setting (`memento:settings`, default enabled) live in
+  `chrome.storage.local` (`storage.ts`). Never open IndexedDB from
   content/page code. `loadCategories`/`saveCategories` must reject on storage errors so
   the background never treats a failed read as an empty list or reports a lost write as
   success. Category mutations go through the background as single deltas

@@ -23,8 +23,15 @@ Object.assign(globalThis, {
   },
 });
 
-const { loadCategories, saveCategories, loadSyncMeta, saveSyncMeta } =
-  await import("@/lib/storage");
+const {
+  loadCategories,
+  saveCategories,
+  loadSettings,
+  loadSyncMeta,
+  saveSettings,
+  saveSyncMeta,
+  coerceSettings,
+} = await import("@/lib/storage");
 
 const category = {
   id: "cat-a",
@@ -68,5 +75,29 @@ describe("category storage", () => {
     failSet = true;
     await expect(saveSyncMeta(meta)).rejects.toThrow("storage write failed");
     failSet = false;
+  });
+
+  describe("app settings", () => {
+    test("defaults to enabled and coerces stored values", async () => {
+      expect(coerceSettings(undefined)).toEqual({ enabled: true });
+      expect(coerceSettings({ enabled: false })).toEqual({ enabled: false });
+      expect(coerceSettings({ enabled: "yes" })).toEqual({ enabled: true });
+      expect(coerceSettings(null)).toEqual({ enabled: true });
+
+      stored = {};
+      expect(await loadSettings()).toEqual({ enabled: true });
+      await saveSettings({ enabled: false });
+      expect(stored["memento:settings"]).toEqual({ enabled: false });
+      expect(await loadSettings()).toEqual({ enabled: false });
+    });
+
+    test("settings writes reject on storage errors", async () => {
+      failSet = true;
+      await expect(saveSettings({ enabled: false })).rejects.toThrow("storage write failed");
+      failSet = false;
+      failGet = true;
+      await expect(loadSettings()).rejects.toThrow("storage read failed");
+      failGet = false;
+    });
   });
 });

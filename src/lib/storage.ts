@@ -14,6 +14,13 @@ import {
 export const CATEGORIES_KEY = "memento:categories";
 export const SYNC_KEY = "memento:sync";
 export const PRUNED_BOOKMARKS_ONLY_KEY = "memento:pruned-likes-v1";
+export const SETTINGS_KEY = "memento:settings";
+
+export interface AppSettings {
+  enabled: boolean;
+}
+
+export const DEFAULT_SETTINGS: AppSettings = { enabled: true };
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value)
@@ -95,6 +102,30 @@ export async function hasPrunedBookmarksOnly(): Promise<boolean> {
 
 export async function markPrunedBookmarksOnly(): Promise<void> {
   await browser.storage.local.set({ [PRUNED_BOOKMARKS_ONLY_KEY]: true });
+}
+
+export function coerceSettings(value: unknown): AppSettings {
+  if (typeof value !== "object" || value === null) return DEFAULT_SETTINGS;
+  const raw = value as Record<string, unknown>;
+  return { enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled };
+}
+
+export async function loadSettings(): Promise<AppSettings> {
+  const result = await browser.storage.local.get(SETTINGS_KEY);
+  return coerceSettings(result[SETTINGS_KEY]);
+}
+
+export async function saveSettings(settings: AppSettings): Promise<void> {
+  await browser.storage.local.set({ [SETTINGS_KEY]: coerceSettings(settings) });
+}
+
+export function onSettingsChanged(callback: (settings: AppSettings) => void): () => void {
+  const listener = (changes: Record<string, { newValue?: unknown }>, areaName: string) => {
+    if (areaName !== "local" || !changes[SETTINGS_KEY]) return;
+    callback(coerceSettings(changes[SETTINGS_KEY].newValue));
+  };
+  browser.storage.onChanged.addListener(listener);
+  return () => browser.storage.onChanged.removeListener(listener);
 }
 
 export function onArchiveStorageChanged(
