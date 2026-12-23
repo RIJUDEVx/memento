@@ -348,6 +348,7 @@ const BASIC_NAME_SLUGS = [
 
 const APP_KEYS = [
   "selegic",
+  "selegic-cpq",
   "paperless",
   "cf-ci",
   "diffkit",
@@ -356,6 +357,11 @@ const APP_KEYS = [
   "memento",
   "cleanyourtv",
   "t3-code",
+  "social-automation",
+  "switch-to-classic",
+  "rijudevx",
+  "agent-skills",
+  "status-page",
 ] as const;
 
 const PINNED_DEFAULT_KEYS = [
@@ -429,9 +435,9 @@ function pinnedOrder(category: Category): number {
 const byName = (a: Category, b: Category): number => a.name.localeCompare(b.name);
 
 /**
- * Sidebar groups, each category in exactly one group:
- * Go-to (pinned or built-in defaults) first, then the fixed Basics in their
- * canonical order, then Apps & projects by name, then everything else by name.
+ * Sidebar groups, each category in exactly one group. Render order in the
+ * sidebar is Apps & projects first, then Go-to (pinned or built-in defaults),
+ * then the fixed Basics in canonical order, then everything else by name.
  */
 export function groupCategories(categories: readonly Category[]): CategoryGroups {
   const pinned: Category[] = [];

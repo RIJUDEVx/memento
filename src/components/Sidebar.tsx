@@ -121,6 +121,13 @@ function Sidebar({
             </button>
           </div>
 
+          {groups.apps.length > 0 ? (
+            <>
+              <p className="nav-subheading">Apps &amp; projects</p>
+              {renderRows(groups.apps)}
+            </>
+          ) : null}
+
           {groups.pinned.length > 0 ? (
             <>
               <p className="nav-subheading">Go-to</p>
@@ -146,13 +153,6 @@ function Sidebar({
             </button>
           ) : null}
           {renderRows(groups.basics)}
-
-          {groups.apps.length > 0 ? (
-            <>
-              <p className="nav-subheading">Apps &amp; projects</p>
-              {renderRows(groups.apps)}
-            </>
-          ) : null}
 
           {groups.topics.length > 0 ? (
             <>

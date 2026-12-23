@@ -15,9 +15,9 @@ and swatches.
 ## Regions
 
 - **Sidebar (256px).** Brand, **Bookmarks** view (All bookmarks), then **Categories**
-  grouped as **Go-to** (pinned: CRM & Sales, Code Review, Docs & Writing, Performance,
-  Optimization by default), **Basics** (the fixed eight plus Uncategorized), **Apps &
-  projects** (by name), and **Topics** (alphabetical). Each row is the edit pencil at
+  grouped as **Apps & projects** first (by proper name), then **Go-to** (pinned:
+  CRM & Sales, Code Review, Docs & Writing, Performance, Optimization by default),
+  **Basics** (the fixed eight plus Uncategorized), and **Topics** (alphabetical). Each row is the edit pencil at
   the left edge, then a color dot, name and count at the right. Floating scroll-to-top
   and scroll-to-bottom buttons sit at the lower right of the feed while scrolling. Footer carries the last sync time, whether the last sync needs attention,
   shortcut hints and "Stored on this device only".
