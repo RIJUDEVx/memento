@@ -3,9 +3,39 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Keep your X Bookmarks. A local archive of bookmarks that survives deleted posts, with categories and filters.",
+  "description": "Local-first Chrome extension to archive X (Twitter) Bookmarks so they survive deletion — with categories, filters, cinema media viewer, read-only MCP server, and storage analytics.",
   "license": "MIT",
   "author": "RIJUDEVx",
+  "homepage": "https://github.com/RIJUDEVx/memento#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RIJUDEVx/memento.git"
+  },
+  "bugs": {
+    "url": "https://github.com/RIJUDEVx/memento/issues"
+  },
+  "keywords": [
+    "chrome-extension",
+    "browser-extension",
+    "x",
+    "twitter",
+    "x-bookmarks",
+    "twitter-bookmarks",
+    "bookmarks",
+    "bookmark-manager",
+    "archive",
+    "local-first",
+    "indexeddb",
+    "manifest-v3",
+    "wxt",
+    "react",
+    "typescript",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "webmcp",
+    "privacy"
+  ],
   "scripts": {
     "dev": "wxt",
     "build": "wxt build",

@@ -3,11 +3,12 @@
 [![CI](https://github.com/RIJUDEVx/memento/actions/workflows/ci.yml/badge.svg)](https://github.com/RIJUDEVx/memento/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Keep your X Bookmarks.** Memento is a Chrome extension that archives only your
-Bookmarks from [x.com/i/history](https://x.com/i/history) on your own device, so they
-stay readable after they disappear from X. It adds rules-based categories, manual
-shelves, search and filters so you can actually find things again. Likes are never
-fetched, stored or shown.
+**Keep your X (Twitter) Bookmarks.** Memento is a local-first Chrome extension (Manifest V3)
+that archives only your Bookmarks from [x.com/i/history](https://x.com/i/history) on your own
+device, so they stay readable after they are deleted or unbookmarked from X. It adds
+rules-based categories, manual shelves, instant filters, a cinema media viewer, storage
+analytics, and a read-only MCP server so local AI agents can search your bookmarks. Likes are
+never fetched, stored or shown.
 
 | Light                                                 | Dark                                                |
 | ----------------------------------------------------- | --------------------------------------------------- |
@@ -41,12 +42,36 @@ uses the X session already in your browser, and keeps everything in local browse
 - **Takes over History.** Opening `x.com/i/history` hides
   X's page and renders Memento in a Shadow DOM. Other X pages are untouched; X's own
   client-side navigation is followed so Memento only appears on History.
-- **Syncs your Bookmarks.** Memento reads the first page X already embedded in the
-  page and, when that page has a next cursor, paginates only the remaining
-  `BookmarkTimeline` pages using your signed-in session. It never requests Likes
-  or any other timeline. Pages are paused briefly between requests, with one retry on
-  rate-limit/server errors and a Stop button. Automatic sync runs when the archive is
-  empty or older than an hour; **Sync** always runs it on demand.
+- **Syncs your Bookmarks incrementally.** Memento reads the first page X already embedded in
+  the page and, in normal **quick sync** mode, stops as soon as it reaches posts already in
+  your archive. Use **Sync ▾ → Full sync (check all & removals)** to walk the full list and
+  detect removed bookmarks. It never requests Likes or any other timeline.
+- **Per-tab view switch.** An X-style corner button at the bottom right smoothly switches the
+  current tab between Memento and X's native History page without changing the global toggle
+  in the popup or losing your scroll position.
+- **Cinema media viewer.** Videos, GIFs, and images open in a full-viewport stage at exact
+  aspect ratio (landscape and portrait), with photo click/`Z` zoom, looping muted GIFs,
+  multi-item arrows and thumbnail strip, `Space`/`M`/`F`/`←`/`→`/`Esc` controls, and a
+  poster fallback when a video fails to load.
+- **Storage & archive analytics.** Click **Storage & analytics** in the sidebar footer to
+  inspect your real extension-origin quota (`navigator.storage.estimate` +
+  `chrome.storage.local`), byte breakdown by text/quotes/media metadata/links/categories,
+  monthly bookmark volume, top categories/authors/domains, and largest stored posts.
+- **Read-only MCP server & WebMCP console.** Let local AI agents (Claude Code, Codex,
+  OpenCode, Antigravity, T3 Code, etc.) browse, search, relate, export, and analyze your
+  bookmarks with **8 strictly read-only tools** (no write paths):
+  - `memento_stats`, `memento_storage_analytics`, `memento_search_posts`,
+    `memento_get_post`, `memento_list_categories`, `memento_list_domains`,
+    `memento_find_similar` (local lexical + domain/author similarity), and
+    `memento_export_digest` (Markdown or JSON).
+  - Connect live via Chrome Native Messaging + a same-user Unix socket
+    (`~/.memento/agent.sock`, mode `0600`) with zero network ports, or read offline from an
+    exported JSON snapshot (`~/.memento/snapshot.json` or `--snapshot <path>`).
+  - Extension-origin `agent.html` also registers the same read-only tools on WebMCP
+    (`document.modelContext`) when supported by the browser, and includes an interactive tool
+    runner.
+  - Export or copy the current filtered view as Markdown or JSON straight from the **Agent**
+    menu in the toolbar.
 - **Survives removal.** After a complete Bookmarks sync, any archived post that no
   longer appears in Bookmarks gets `removed`. It stays in the archive, keeps its text
   and categories, and is reachable through the **Removed** filter. If a post reappears
@@ -139,6 +164,8 @@ bun run typecheck     # TypeScript, strict
 bun run check         # lint + format check + typecheck
 bun run build         # production build -> .output/chrome-mv3
 bun run zip           # package for the Chrome Web Store
+bun run mcp           # run the read-only stdio MCP server (live socket or snapshot)
+bun run mcp:install -- --ext-id <extension-id> [--hosts-dir <dir>]  # install native host
 ```
 
 The pre-commit hook runs `bun fmt --staged` and `bun lint`. CI runs
@@ -147,15 +174,23 @@ The pre-commit hook runs `bun fmt --staged` and `bun lint`. CI runs
 ## Project layout
 
 ```
+mcp/
+  memento-mcp.ts      # read-only stdio JSON-RPC 2.0 MCP server (live socket + snapshot mode)
+  native-host.ts      # Chrome Native Messaging <-> ~/.memento/agent.sock bridge
+  install.ts          # installs native host manifest for Chromium browsers
+  protocol.ts         # Native Messaging length-prefixed framing and default paths
 src/
   entrypoints/
     bridge.content.ts # MAIN world: captures X's stream scripts, relays History fetches
     content.tsx       # isolated world: owns the page takeover and mounts React in shadow DOM
-    background.ts     # IndexedDB archive service + toolbar action
+    background.ts     # IndexedDB archive service, read-only agent bridge, storage stats
+    agent.html        # unlisted extension-origin Agent console & WebMCP host
     preview.html      # unlisted demo harness page
+  agent/              # Agent Console entrypoint (WebMCP + interactive tool runner)
   components/         # App, Sidebar, Toolbar, PostList, PostCard, PostCategoryMenu,
-                      # CategoryDialog, MediaGrid, RichText, Toast, Icon, BrandMark
-  ui/                 # thin wrappers over @ui-sdk/react Dialog and Popover
+                      # CategoryDialog, AgentDialog, AnalyticsDialog, MediaGrid,
+                      # MediaLightbox, RichText, Toast, Icon, BrandMark
+  ui/                 # thin wrappers over @ui-sdk/react Dialog, Menu and Popover
   lib/
     types.ts          # domain shapes (Post, Category, ArchiveQuery, sync state)
     timeline.ts       # X GraphQL tweet/timeline parser
@@ -164,13 +199,17 @@ src/
     archive.ts        # pure merge + removal logic
     archive-db.ts     # IndexedDB adapter (background only)
     archive-service.ts / archive-client.ts  # validated runtime messages
+    agent-tools.ts    # 8 pure read-only agent tools, similarity, digest export
+    agent-bridge.ts   # opt-in Native Messaging bridge (background only, read-only)
+    analytics.ts      # storage byte breakdown and archive analytics
     bridge.ts / bridge-client.ts             # MAIN <-> isolated message protocol
-    controller.ts     # sync orchestration, categories, filters, dialogs
+    controller.ts     # sync orchestration, categories, filters, media viewer, dialogs
     app-store.ts      # tiny external store for useSyncExternalStore
-    storage.ts        # chrome.storage.local categories + sync metadata
+    storage.ts        # chrome.storage.local categories, settings, sync metadata & quota
     host.ts           # early host CSS and page-detach helpers
+    host-toggle.ts    # X-style floating bottom-right corner view switch
     shortcuts.ts      # keyboard shortcuts
-    format.ts         # dates, durations, compact numbers
+    format.ts         # dates, durations, bytes, compact numbers, display image URLs
   styles/             # fonts and the full shadow-DOM stylesheet
   preview/            # synthetic demo data + preview bootstrap
 public/icon/          # extension icons
