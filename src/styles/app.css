@@ -230,6 +230,7 @@
 }
 
 .nav-count {
+  flex: none;
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--text-faint);
@@ -237,19 +238,21 @@
 }
 
 .cat-row {
-  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cat-row .nav-item {
+  flex: 1;
+  min-width: 0;
+  width: auto;
 }
 
 .cat-edit {
-  position: absolute;
-  top: 50%;
-  right: 4px;
-  width: 24px;
-  height: 24px;
-  transform: translateY(-50%);
+  flex: none;
   opacity: 0;
   pointer-events: none;
-  background: var(--surface);
 }
 
 .cat-row:hover .cat-edit,

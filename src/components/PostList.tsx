@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type RefObject, useCallback } from "react";
+import { useCallback } from "react";
 
 import { useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -12,18 +12,18 @@ import type { Category } from "@/lib/types";
 export default function PostList({
   visible,
   categories,
-  scrollRef,
+  scrollElement,
 }: {
   visible: DerivedPost[];
   categories: readonly Category[];
-  scrollRef: RefObject<HTMLDivElement | null>;
+  scrollElement: HTMLDivElement | null;
 }) {
   const controller = useController();
   const state = useAppState();
 
   const virtualizer = useVirtualizer({
     count: visible.length,
-    getScrollElement: () => scrollRef.current,
+    getScrollElement: () => scrollElement,
     estimateSize: (index) => estimatePostHeight(visible[index].post),
     overscan: 6,
     getItemKey: (index) => visible[index].post.id,
@@ -38,20 +38,20 @@ export default function PostList({
   const innerRef = useCallback(
     (node: HTMLUListElement | null) => {
       if (!node || selectedIndex < 0) return;
-      const scrollElement = scrollRef.current;
+      const scrollEl = scrollElement;
       const items = virtualizer.getVirtualItems();
       const row = items.find((item) => item.index === selectedIndex);
       let visibleRow = false;
-      if (row && scrollElement) {
-        const viewTop = scrollElement.scrollTop;
-        const viewBottom = viewTop + scrollElement.clientHeight;
+      if (row && scrollEl) {
+        const viewTop = scrollEl.scrollTop;
+        const viewBottom = viewTop + scrollEl.clientHeight;
         visibleRow = row.start >= viewTop && row.end <= viewBottom;
       }
       if (!visibleRow) {
         virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
       }
     },
-    [selectedIndex, scrollRef, virtualizer],
+    [selectedIndex, scrollElement, virtualizer],
   );
 
   if (state.posts.length === 0) {

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 
 import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -32,7 +32,7 @@ function SyncStrip() {
 function Shell() {
   const controller = useController();
   const state = useAppState();
-  const feedScrollRef = useRef<HTMLDivElement>(null);
+  const [feedScrollElement, setFeedScrollElement] = useState<HTMLDivElement | null>(null);
   const feedKey = `${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`;
   const prevFeedKeyRef = useRef(feedKey);
   // Callback identity changes with feedKey, so React re-runs it on filter
@@ -40,8 +40,8 @@ function Shell() {
   // (which would discard the virtualizer measurement cache).
   const feedScrollCallback = useCallback(
     (node: HTMLDivElement | null) => {
+      setFeedScrollElement(node);
       if (!node) return;
-      feedScrollRef.current = node;
       if (prevFeedKeyRef.current !== feedKey) {
         prevFeedKeyRef.current = feedKey;
         node.scrollTop = 0;
@@ -98,7 +98,11 @@ function Shell() {
           <SyncStrip />
         </div>
         <div className="feed-scroll" ref={feedScrollCallback}>
-          <PostList visible={visible} categories={state.categories} scrollRef={feedScrollRef} />
+          <PostList
+            visible={visible}
+            categories={state.categories}
+            scrollElement={feedScrollElement}
+          />
         </div>
       </div>
       {state.dialog ? (
