@@ -9,6 +9,7 @@ import {
   cleanDomainTerm,
   cleanList,
   hasRules,
+  isPinnedCategory,
 } from "@/lib/categorize";
 import { type Category, CATEGORY_COLORS, type CategoryColor } from "@/lib/types";
 import {
@@ -41,6 +42,7 @@ export default function CategoryDialog({ dialog }: { dialog: CategoryDialogState
     editing?.authors.map((author) => `@${author.replace(/^@+/, "")}`).join(", ") ?? "",
   );
   const [domains, setDomains] = useState(editing?.domains.join(", ") ?? "");
+  const [pinned, setPinned] = useState(editing ? isPinnedCategory(editing) : false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const draft: Category = useMemo(
@@ -67,6 +69,7 @@ export default function CategoryDialog({ dialog }: { dialog: CategoryDialogState
     void controller.saveCategory({
       name,
       color,
+      pinned,
       keywords: splitTerms(keywords),
       authors: splitTerms(authors),
       domains: splitTerms(domains),
@@ -128,6 +131,20 @@ export default function CategoryDialog({ dialog }: { dialog: CategoryDialogState
                 ))}
               </div>
             </fieldset>
+
+            <label className="field pin-field">
+              <input
+                type="checkbox"
+                checked={pinned}
+                onChange={(event) => setPinned(event.target.checked)}
+              />
+              <span>
+                <span className="field-label">Pin to Go-to</span>
+                <span className="field-hint">
+                  Shown first in the sidebar, above Basics, Apps and Topics.
+                </span>
+              </span>
+            </label>
 
             <fieldset className="rules-fieldset">
               <legend>

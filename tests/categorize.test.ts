@@ -4,6 +4,8 @@ import {
   categoryMatches,
   derivePost,
   facetCounts,
+  groupCategories,
+  isPinnedCategory,
   isRemoved,
   selectDerived,
   setCategory,
@@ -218,5 +220,66 @@ describe("filtering, sorting and facets", () => {
     const searchFacets = facetCounts(derived, query({ search: "design" }));
     expect(searchFacets.categories).toEqual({ design: 1 });
     expect(searchFacets.uncategorized).toBe(0);
+  });
+
+  describe("sidebar category groups", () => {
+    const cat = (id: string, name: string, extra: Partial<Category> = {}): Category => ({
+      id,
+      name,
+      color: "violet",
+      keywords: [],
+      authors: [],
+      domains: [],
+      createdAt: 1,
+      ...extra,
+    });
+
+    test("defaults the go-to shelves and groups basics, apps, and topics", () => {
+      const categories = [
+        cat("cat-performance", "Performance"),
+        cat("cat-design", "Design & UI"),
+        cat("cat-cf-ci", "cf-ci"),
+        cat("cat-crm", "CRM & Sales"),
+        cat("cat-paperless", "Paperless"),
+        cat("cat-engineering", "Engineering & Code"),
+        cat("cat-seo", "SEO & Search Visibility"),
+        cat("cat-documentation", "Docs & Writing"),
+        cat("cat-ai", "AI & Agents"),
+        cat("cat-t3-code", "T3 Code"),
+        cat("cat-custom-1", "Zebra Topic"),
+      ];
+      const groups = groupCategories(categories);
+      expect(groups.pinned.map((c) => c.id)).toEqual([
+        "cat-crm",
+        "cat-documentation",
+        "cat-performance",
+      ]);
+      expect(groups.basics.map((c) => c.id)).toEqual(["cat-design", "cat-engineering", "cat-ai"]);
+      expect(groups.apps.map((c) => c.id)).toEqual(["cat-cf-ci", "cat-paperless", "cat-t3-code"]);
+      expect(groups.topics.map((c) => c.id)).toEqual(["cat-seo", "cat-custom-1"]);
+      const all = [...groups.pinned, ...groups.basics, ...groups.apps, ...groups.topics];
+      expect(new Set(all.map((c) => c.id)).size).toBe(categories.length);
+    });
+
+    test("explicit pinned flags win over defaults in both directions", () => {
+      const custom = cat("cat-x", "Weekly Review", { pinned: true });
+      const unpinnedDefault = cat("cat-crm", "CRM & Sales", { pinned: false });
+      expect(isPinnedCategory(custom)).toBe(true);
+      expect(isPinnedCategory(unpinnedDefault)).toBe(false);
+      expect(isPinnedCategory(cat("cat-crm", "CRM & Sales"))).toBe(true);
+      const groups = groupCategories([custom, unpinnedDefault]);
+      expect(groups.pinned.map((c) => c.id)).toEqual(["cat-x"]);
+      expect(groups.topics.map((c) => c.id)).toEqual(["cat-crm"]);
+    });
+
+    test("user-created categories fall into Topics alphabetically", () => {
+      const groups = groupCategories([
+        cat("u2", "Beta"),
+        cat("u1", "Alpha"),
+        cat("u3", "Gamma", { pinned: true }),
+      ]);
+      expect(groups.topics.map((c) => c.name)).toEqual(["Alpha", "Beta"]);
+      expect(groups.pinned.map((c) => c.name)).toEqual(["Gamma"]);
+    });
   });
 });

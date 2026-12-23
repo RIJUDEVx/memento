@@ -14,9 +14,11 @@ and swatches.
 
 ## Regions
 
-- **Sidebar (256px).** Brand, **Bookmarks** view (All bookmarks), then
-  **Categories** (New category button, Uncategorized, each category with its color dot
-  and count). Footer carries the last sync time, whether the last sync needs attention,
+- **Sidebar (256px).** Brand, **Bookmarks** view (All bookmarks), then **Categories**
+  grouped as **Go-to** (pinned: CRM & Sales, Code Review, Docs & Writing, Performance,
+  Optimization by default), **Basics** (the fixed eight plus Uncategorized), **Apps &
+  projects** (by name), and **Topics** (alphabetical). Each row is a color dot, name
+  and count, with the edit pencil in flow after the count. Footer carries the last sync time, whether the last sync needs attention,
   shortcut hints and "Stored on this device only".
 - **Top area.** Heading with the active category (or "All posts" / "Uncategorized")
   and post count; an edit button when a category is the active view.

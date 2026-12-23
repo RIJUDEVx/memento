@@ -316,3 +316,137 @@ export function setCategory(post: Post, categoryId: string, assigned: boolean): 
     hiddenCategories: [...hidden],
   };
 }
+
+export interface CategoryGroups {
+  pinned: Category[];
+  basics: Category[];
+  apps: Category[];
+  topics: Category[];
+}
+
+const BASIC_KEYS = [
+  "design",
+  "engineering",
+  "ai",
+  "product",
+  "business",
+  "learning",
+  "career",
+  "culture",
+] as const;
+
+const BASIC_NAME_SLUGS = [
+  "design-ui",
+  "engineering-code",
+  "ai-agents",
+  "product-startups",
+  "business-crm",
+  "learning-resources",
+  "career-hiring",
+  "culture-community",
+] as const;
+
+const APP_KEYS = [
+  "selegic",
+  "paperless",
+  "cf-ci",
+  "diffkit",
+  "unwindkit",
+  "relic",
+  "memento",
+  "cleanyourtv",
+  "t3-code",
+] as const;
+
+const PINNED_DEFAULT_KEYS = [
+  "crm",
+  "code-review",
+  "documentation",
+  "performance",
+  "optimization",
+] as const;
+
+const PINNED_DEFAULT_NAME_SLUGS = [
+  "crm-sales",
+  "code-review",
+  "docs-writing",
+  "performance",
+  "optimization",
+] as const;
+
+export function slugifyCategoryName(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function categoryKey(category: Category): string {
+  return category.id.startsWith("cat-") ? category.id.slice(4) : slugifyCategoryName(category.name);
+}
+
+function basicOrder(category: Category): number {
+  const key = categoryKey(category);
+  const byKey = (BASIC_KEYS as readonly string[]).indexOf(key);
+  if (byKey >= 0) return byKey;
+  const byName = (BASIC_NAME_SLUGS as readonly string[]).indexOf(
+    slugifyCategoryName(category.name),
+  );
+  return byName >= 0 ? byName : Number.MAX_SAFE_INTEGER;
+}
+
+function isBasicCategory(category: Category): boolean {
+  return basicOrder(category) !== Number.MAX_SAFE_INTEGER;
+}
+
+function isAppCategory(category: Category): boolean {
+  return (APP_KEYS as readonly string[]).includes(categoryKey(category));
+}
+
+export function isDefaultPinnedCategory(category: Category): boolean {
+  return (
+    (PINNED_DEFAULT_KEYS as readonly string[]).includes(categoryKey(category)) ||
+    (PINNED_DEFAULT_NAME_SLUGS as readonly string[]).includes(slugifyCategoryName(category.name))
+  );
+}
+
+export function isPinnedCategory(category: Category): boolean {
+  if (category.pinned !== undefined) return category.pinned;
+  return isDefaultPinnedCategory(category);
+}
+
+function pinnedOrder(category: Category): number {
+  const key = categoryKey(category);
+  const byKey = (PINNED_DEFAULT_KEYS as readonly string[]).indexOf(key);
+  if (byKey >= 0) return byKey;
+  const byName = (PINNED_DEFAULT_NAME_SLUGS as readonly string[]).indexOf(
+    slugifyCategoryName(category.name),
+  );
+  return byName >= 0 ? byName : Number.MAX_SAFE_INTEGER;
+}
+
+const byName = (a: Category, b: Category): number => a.name.localeCompare(b.name);
+
+/**
+ * Sidebar groups, each category in exactly one group:
+ * Go-to (pinned or built-in defaults) first, then the fixed Basics in their
+ * canonical order, then Apps & projects by name, then everything else by name.
+ */
+export function groupCategories(categories: readonly Category[]): CategoryGroups {
+  const pinned: Category[] = [];
+  const basics: Category[] = [];
+  const apps: Category[] = [];
+  const topics: Category[] = [];
+  for (const category of categories) {
+    if (isPinnedCategory(category)) pinned.push(category);
+    else if (isBasicCategory(category)) basics.push(category);
+    else if (isAppCategory(category)) apps.push(category);
+    else topics.push(category);
+  }
+  pinned.sort((a, b) => pinnedOrder(a) - pinnedOrder(b) || byName(a, b));
+  basics.sort((a, b) => basicOrder(a) - basicOrder(b) || byName(a, b));
+  apps.sort(byName);
+  topics.sort(byName);
+  return { pinned, basics, apps, topics };
+}

@@ -53,6 +53,7 @@ export interface CategoryInput {
   keywords: string[];
   authors: string[];
   domains: string[];
+  pinned?: boolean;
 }
 
 export interface ControllerOptions {
@@ -510,7 +511,15 @@ export function createController(options: ControllerOptions): ArchiveController 
         domains: [],
         createdAt: now(),
       };
-      const category: Category = { ...base, name, color, keywords, authors, domains };
+      const category: Category = {
+        ...base,
+        name,
+        color,
+        keywords,
+        authors,
+        domains,
+        pinned: input.pinned ?? base.pinned ?? false,
+      };
       try {
         const categories = await backend.upsertCategory(category);
         store.update({ categories, dialog: null });

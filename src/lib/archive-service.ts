@@ -169,7 +169,8 @@ export function isCategory(value: unknown): value is Category {
     isStringArray(value.authors) &&
     isStringArray(value.domains) &&
     typeof value.createdAt === "number" &&
-    Number.isFinite(value.createdAt)
+    Number.isFinite(value.createdAt) &&
+    (value.pinned === undefined || typeof value.pinned === "boolean")
   );
 }
 

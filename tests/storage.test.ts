@@ -52,6 +52,20 @@ describe("category storage", () => {
     failGet = false;
   });
 
+  test("preserves explicit pinned flags and omits them when absent", async () => {
+    stored = {
+      "memento:categories": [
+        { ...category, id: "cat-pinned", pinned: true },
+        { ...category, id: "cat-unpinned", pinned: false },
+        { ...category, id: "cat-plain" },
+      ],
+    };
+    const loaded = await loadCategories();
+    expect(loaded[0].pinned).toBe(true);
+    expect(loaded[1].pinned).toBe(false);
+    expect("pinned" in loaded[2]).toBe(false);
+  });
+
   test("saves categories and lets write failures reject", async () => {
     stored = {};
     await saveCategories([category]);

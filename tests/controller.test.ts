@@ -484,6 +484,7 @@ describe("archive controller", () => {
       domains: ["github.com"],
     });
     expect(store.getSnapshot().dialog).toBeNull();
+    expect(created.pinned).toBe(false);
     const derived = derivePosts(store.getSnapshot().posts, store.getSnapshot().categories);
     expect(derived[0].categories).toEqual([created.id]);
     expect(derived[1].categories).toEqual([]);
@@ -564,6 +565,24 @@ describe("archive controller", () => {
     expect(post2?.manualCategories).toEqual(["cat-mine"]);
     const derived = derivePosts(store.getSnapshot().posts, store.getSnapshot().categories);
     expect(derived.find((item) => item.post.id === "2")?.categories).toEqual(["cat-mine"]);
+    controller.dispose();
+  });
+
+  test("saving a category with pinned=true stores the flag", async () => {
+    const { backend } = fakeBackend({ posts: [] });
+    const store = createAppStore({ ...initialState("/i/history") });
+    const controller = createController({ store, backend, autoSync: false });
+    await controller.init();
+    controller.openCategoryDialog();
+    await controller.saveCategory({
+      name: "CRM & Sales",
+      color: "rose",
+      keywords: ["crm"],
+      authors: [],
+      domains: [],
+      pinned: true,
+    });
+    expect(store.getSnapshot().categories[0].pinned).toBe(true);
     controller.dispose();
   });
 

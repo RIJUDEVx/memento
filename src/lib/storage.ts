@@ -53,6 +53,7 @@ export function coerceCategories(value: unknown): Category[] {
       authors: stringList(item.authors).map((term) => term.toLowerCase().replace(/^@+/, "")),
       domains: stringList(item.domains).map((term) => term.toLowerCase()),
       createdAt: typeof item.createdAt === "number" ? item.createdAt : 0,
+      ...(typeof item.pinned === "boolean" ? { pinned: item.pinned } : {}),
     });
   }
   return categories;

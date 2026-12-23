@@ -3,8 +3,47 @@ import { memo } from "react";
 import { useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
+import { groupCategories } from "@/lib/categorize";
 import { formatSyncedAt } from "@/lib/format";
 import type { ArchiveQuery, Category, FacetCounts, SyncMeta, SyncProgress } from "@/lib/types";
+
+function CategoryRow({
+  category,
+  active,
+  count,
+  onSelect,
+  onEdit,
+}: {
+  category: Category;
+  active: boolean;
+  count: number;
+  onSelect: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <div className="cat-row">
+      <button
+        type="button"
+        className={`nav-item ${active ? "is-active" : ""}`}
+        aria-pressed={active}
+        onClick={onSelect}
+      >
+        <span className="cat-dot" data-color={category.color} />
+        <span className="nav-label">{category.name}</span>
+        <span className="nav-count">{count}</span>
+      </button>
+      <button
+        type="button"
+        className="icon-button cat-edit"
+        aria-label={`Edit ${category.name}`}
+        title={`Edit ${category.name}`}
+        onClick={onEdit}
+      >
+        <Icon name="edit" size={13} />
+      </button>
+    </div>
+  );
+}
 
 function Sidebar({
   facets,
@@ -25,6 +64,23 @@ function Sidebar({
   const allActive = query.category === "all";
   const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
   const syncError = syncMeta?.bookmarks.lastError ?? null;
+  const groups = groupCategories(categories);
+
+  const renderRows = (rows: readonly Category[]) =>
+    rows.map((category) => (
+      <CategoryRow
+        key={category.id}
+        category={category}
+        active={query.category === category.id}
+        count={facets.categories[category.id] ?? 0}
+        onSelect={() =>
+          controller.setQuery({
+            category: query.category === category.id ? "all" : category.id,
+          })
+        }
+        onEdit={() => controller.openCategoryDialog(category)}
+      />
+    ));
 
   return (
     <aside className="sidebar">
@@ -64,6 +120,15 @@ function Sidebar({
               <Icon name="plus" size={15} />
             </button>
           </div>
+
+          {groups.pinned.length > 0 ? (
+            <>
+              <p className="nav-subheading">Go-to</p>
+              {renderRows(groups.pinned)}
+            </>
+          ) : null}
+
+          <p className="nav-subheading">Basics</p>
           <button
             type="button"
             className={`nav-item ${query.category === "uncategorized" ? "is-active" : ""}`}
@@ -78,35 +143,26 @@ function Sidebar({
             <span className="nav-label">Uncategorized</span>
             <span className="nav-count">{facets.uncategorized}</span>
           </button>
-          {categories.map((category) => {
-            const active = query.category === category.id;
-            return (
-              <div key={category.id} className="cat-row">
-                <button
-                  type="button"
-                  className={`nav-item ${active ? "is-active" : ""}`}
-                  aria-pressed={active}
-                  onClick={() => controller.setQuery({ category: active ? "all" : category.id })}
-                >
-                  <span className="cat-dot" data-color={category.color} />
-                  <span className="nav-label">{category.name}</span>
-                  <span className="nav-count">{facets.categories[category.id] ?? 0}</span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-button cat-edit"
-                  aria-label={`Edit ${category.name}`}
-                  title={`Edit ${category.name}`}
-                  onClick={() => controller.openCategoryDialog(category)}
-                >
-                  <Icon name="edit" size={13} />
-                </button>
-              </div>
-            );
-          })}
+          {renderRows(groups.basics)}
+
+          {groups.apps.length > 0 ? (
+            <>
+              <p className="nav-subheading">Apps &amp; projects</p>
+              {renderRows(groups.apps)}
+            </>
+          ) : null}
+
+          {groups.topics.length > 0 ? (
+            <>
+              <p className="nav-subheading">Topics</p>
+              {renderRows(groups.topics)}
+            </>
+          ) : null}
+
           {categories.length === 0 ? (
             <p className="nav-hint">
               Make a category with keywords, authors or domains and matching posts sort themselves.
+              Pin the ones you reach for most.
             </p>
           ) : null}
         </div>

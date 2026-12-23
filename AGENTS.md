@@ -98,7 +98,10 @@ Path alias `@/*` maps to `./src/*`.
   unreadable syncs must leave removal state alone. Unparseable non-tombstone entries
   with a readable `rest_id` count as seen; entries without one make the run incomplete.
 - **Categories are evaluated live.** Persist only `manualCategories` and
-  `hiddenCategories` per post; never cache auto matches.
+  `hiddenCategories` per post; never cache auto matches. Sidebar grouping lives in
+  `groupCategories` (Go-to pinned/defaults, fixed Basics order, Apps by name, Topics
+  alphabetical); `Category.pinned` undefined means "use defaults", explicit false
+  unpins a default.
 - **Formatting/linting.** `bun fmt` (never formats `.agents`), `bun lint`, `bun test`,
   `bun run typecheck`, `bun run build`. Do not invoke tools with extra flags directly.
 

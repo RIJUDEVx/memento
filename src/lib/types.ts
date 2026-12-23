@@ -96,6 +96,8 @@ export interface Category {
   authors: string[];
   domains: string[];
   createdAt: number;
+  /** Pinned to the sidebar Go-to group. Undefined means "use the built-in defaults". */
+  pinned?: boolean;
 }
 
 export type CategoryFilter = "all" | "uncategorized" | string;

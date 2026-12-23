@@ -56,7 +56,10 @@ uses the X session already in your browser, and keeps everything in local browse
   incomplete. The embedded first page seeds the sync (ids and cursor), so it is not fetched again,
   and a post another tab saved while a sync was running is never marked removed by that
   older run. A deleted quoted post keeps the copy archived earlier.
-- **Categorizes.** Create named, colored categories with optional auto-sort rules:
+- **Categorizes.** The sidebar groups shelves into **Go-to** (pinned favorites:
+  CRM & Sales, Code Review, Docs & Writing, Performance, Optimization by default),
+  **Basics**, **Apps & projects**, and **Topics**. Create named, colored categories
+  with optional auto-sort rules:
   - **Keywords** — comma-separated, case-insensitive, matched against the post and any
     quoted text (`design` also matches `designer`).
   - **Authors** — handles with or without `@`, matched against the author and quoted
