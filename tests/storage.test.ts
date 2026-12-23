@@ -93,16 +93,19 @@ describe("category storage", () => {
 
   describe("app settings", () => {
     test("defaults to enabled and coerces stored values", async () => {
-      expect(coerceSettings(undefined)).toEqual({ enabled: true });
-      expect(coerceSettings({ enabled: false })).toEqual({ enabled: false });
-      expect(coerceSettings({ enabled: "yes" })).toEqual({ enabled: true });
-      expect(coerceSettings(null)).toEqual({ enabled: true });
+      expect(coerceSettings(undefined)).toEqual({ enabled: true, collapsedGroups: [] });
+      expect(coerceSettings({ enabled: false })).toEqual({
+        enabled: false,
+        collapsedGroups: [],
+      });
+      expect(coerceSettings({ enabled: "yes" })).toEqual({ enabled: true, collapsedGroups: [] });
+      expect(coerceSettings(null)).toEqual({ enabled: true, collapsedGroups: [] });
 
       stored = {};
-      expect(await loadSettings()).toEqual({ enabled: true });
+      expect(await loadSettings()).toEqual({ enabled: true, collapsedGroups: [] });
       await saveSettings({ enabled: false });
-      expect(stored["memento:settings"]).toEqual({ enabled: false });
-      expect(await loadSettings()).toEqual({ enabled: false });
+      expect(stored["memento:settings"]).toEqual({ enabled: false, collapsedGroups: [] });
+      expect(await loadSettings()).toEqual({ enabled: false, collapsedGroups: [] });
     });
 
     test("settings writes reject on storage errors", async () => {
