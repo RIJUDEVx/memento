@@ -16,6 +16,8 @@ export interface ArchiveDb {
     syncStartedAt?: number,
   ): Promise<Post[]>;
   toggleCategory(postId: string, categoryId: string, assigned: boolean, now: number): Promise<Post>;
+  /** One-time cleanup: drop posts that were only liked and strip legacy likes source state. */
+  pruneLegacy(): Promise<{ removed: number; updated: number }>;
 }
 
 export interface ArchiveDbOptions {
@@ -201,6 +203,50 @@ export function createArchiveDb(options: ArchiveDbOptions = {}): ArchiveDb {
       });
       await done;
       return updated;
+    },
+
+    async pruneLegacy() {
+      const db = await open();
+      const tx = db.transaction(STORE, "readwrite");
+      const done = transactionDone(tx);
+      const store = tx.objectStore(STORE);
+      const result = await new Promise<{ removed: number; updated: number }>((resolve, reject) => {
+        const request = store.getAll() as IDBRequest<
+          Array<Post & { sources: Record<string, unknown> }>
+        >;
+        request.onsuccess = () => {
+          try {
+            let removed = 0;
+            let updated = 0;
+            for (const post of request.result) {
+              const sources = post.sources ?? {};
+              if (!sources.bookmarks) {
+                store.delete(post.id);
+                removed += 1;
+                continue;
+              }
+              const extra = Object.keys(sources).filter((key) => key !== "bookmarks");
+              if (extra.length > 0) {
+                const next = {
+                  ...post,
+                  sources: { bookmarks: sources.bookmarks },
+                } as Post;
+                store.put(next);
+                updated += 1;
+              }
+            }
+            resolve({ removed, updated });
+          } catch (error) {
+            reject(error instanceof Error ? error : new Error("Could not prune legacy posts"));
+          }
+        };
+        request.onerror = () => reject(request.error ?? new Error("Could not read archived posts"));
+      }).catch(async (error) => {
+        await done.catch(() => {});
+        throw error;
+      });
+      await done;
+      return result;
     },
   };
 }

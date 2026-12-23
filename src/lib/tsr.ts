@@ -498,7 +498,6 @@ function walkObjects(
 
 const SOURCE_BY_QUERY_NAME: Record<string, SourceId> = {
   BookmarkTimeline: "bookmarks",
-  likesQuery: "likes",
 };
 
 export function extractQueries(router: Dict | null): Partial<Record<SourceId, QueryDescriptor>> {

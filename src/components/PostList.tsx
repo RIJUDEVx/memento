@@ -1,23 +1,67 @@
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { type RefObject, useCallback } from "react";
+
 import { useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
 import PostCard from "@/components/PostCard";
 import { hasActiveFilters } from "@/lib/app-store";
 import type { DerivedPost } from "@/lib/categorize";
+import type { Category } from "@/lib/types";
 
-export default function PostList({ visible }: { visible: DerivedPost[] }) {
+export default function PostList({
+  visible,
+  categories,
+  scrollRef,
+}: {
+  visible: DerivedPost[];
+  categories: readonly Category[];
+  scrollRef: RefObject<HTMLDivElement | null>;
+}) {
   const controller = useController();
   const state = useAppState();
+
+  const virtualizer = useVirtualizer({
+    count: visible.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => estimatePostHeight(visible[index].post),
+    overscan: 6,
+    getItemKey: (index) => visible[index].post.id,
+  });
+
+  const selectedIndex = state.selectedPostId
+    ? visible.findIndex((item) => item.post.id === state.selectedPostId)
+    : -1;
+
+  // Callback-ref identity changes when the selection changes, so React re-runs
+  // it after render; use that moment to bring the selected row into view.
+  const innerRef = useCallback(
+    (node: HTMLUListElement | null) => {
+      if (!node || selectedIndex < 0) return;
+      const scrollElement = scrollRef.current;
+      const items = virtualizer.getVirtualItems();
+      const row = items.find((item) => item.index === selectedIndex);
+      let visibleRow = false;
+      if (row && scrollElement) {
+        const viewTop = scrollElement.scrollTop;
+        const viewBottom = viewTop + scrollElement.clientHeight;
+        visibleRow = row.start >= viewTop && row.end <= viewBottom;
+      }
+      if (!visibleRow) {
+        virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+      }
+    },
+    [selectedIndex, scrollRef, virtualizer],
+  );
 
   if (state.posts.length === 0) {
     return (
       <div className="empty-state empty-hero">
         <BrandMark size={52} />
-        <h2>{state.progress.running ? "Reading your History…" : "Your X History, kept."}</h2>
+        <h2>{state.progress.running ? "Reading your Bookmarks…" : "Your X Bookmarks, kept."}</h2>
         <p>
-          Memento archives the posts from your Bookmarks and Likes on this device. If a post
-          disappears from X, you can still read it here — and sort it into categories you can filter
-          in one click.
+          Memento archives your Bookmarks on this device. If a post disappears from X, you can still
+          read it here, and sort it into categories you can filter in one click.
         </p>
         {state.progress.running ? (
           <div className="empty-progress">
@@ -36,9 +80,9 @@ export default function PostList({ visible }: { visible: DerivedPost[] }) {
               className="btn btn-primary"
               onClick={() => void controller.sync()}
             >
-              <Icon name="refresh" size={15} /> Sync History
+              <Icon name="refresh" size={15} /> Sync Bookmarks
             </button>
-            <span className="empty-note">Already signed in on x.com — nothing else to set up.</span>
+            <span className="empty-note">Already signed in on x.com, nothing else to set up.</span>
           </div>
         ) : null}
       </div>
@@ -70,15 +114,6 @@ export default function PostList({ visible }: { visible: DerivedPost[] }) {
                 Show all categories
               </button>
             ) : null}
-            {state.query.source !== "all" ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => controller.setQuery({ source: "all" })}
-              >
-                Show Bookmarks and Likes
-              </button>
-            ) : null}
           </div>
         ) : null}
       </div>
@@ -86,12 +121,47 @@ export default function PostList({ visible }: { visible: DerivedPost[] }) {
   }
 
   return (
-    <ul className="feed" aria-label="Archived posts">
-      {visible.map((derived) => (
-        <li key={derived.post.id}>
-          <PostCard derived={derived} selected={state.selectedPostId === derived.post.id} />
-        </li>
-      ))}
+    <ul
+      ref={innerRef}
+      className="feed feed-virtual"
+      aria-label="Archived bookmarks"
+      style={{ height: virtualizer.getTotalSize() }}
+    >
+      {virtualizer.getVirtualItems().map((virtualRow) => {
+        const derived = visible[virtualRow.index];
+        return (
+          <li
+            key={virtualRow.key}
+            ref={virtualizer.measureElement}
+            data-index={virtualRow.index}
+            className="feed-row"
+            style={{ transform: `translateY(${virtualRow.start}px)` }}
+          >
+            <PostCard
+              derived={derived}
+              categories={categories}
+              selected={state.selectedPostId === derived.post.id}
+            />
+          </li>
+        );
+      })}
     </ul>
   );
+}
+
+function estimatePostHeight(post: DerivedPost["post"]): number {
+  const text = post.text;
+  const lines = text
+    ? text.split("\n").reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / 88)), 0)
+    : 0;
+  let height = 118 + lines * 22;
+  if (post.quoted) {
+    const qLines = Math.max(1, Math.ceil((post.quoted.text.length || 1) / 92));
+    height += 74 + qLines * 20;
+    if (post.quoted.media.length > 0) height += 120;
+  }
+  if (post.media.length === 1) height += 270;
+  else if (post.media.length > 1) height += 190;
+  if (post.links.length > 0) height += 34;
+  return Math.min(920, Math.max(190, height + 12));
 }

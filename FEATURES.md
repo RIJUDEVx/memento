@@ -6,33 +6,34 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 
 ## Page takeover
 
-| Area                    | Behaviour                                                                                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `x.com/i/history`       | Hides X's page before first paint and mounts Memento in a Shadow Root (also `twitter.com`).                                                                  |
-| `x.com/i/history/likes` | Same, with the Likes source selected when the archive first opens.                                                                                           |
-| Other X pages           | Untouched. WXT host styles are removed and the shadow host is detached when client-side navigation leaves History; it is reattached when navigation returns. |
-| Toolbar icon            | Opens `https://x.com/i/history` in a new tab.                                                                                                                |
+| Area                    | Behaviour                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `x.com/i/history`       | Hides X's page before first paint and mounts Memento in a Shadow Root (also `twitter.com`).                                                                                |
+| `x.com/i/history/likes` | Left untouched. Memento is Bookmarks-only and does not take over the Likes page.                                                                                           |
+| Other X pages           | Untouched. WXT host styles are removed and the shadow host is detached when client-side navigation leaves History; it is reattached when navigation returns.               |
+| Toolbar icon            | Opens the Memento popup (on/off switch + Open Bookmarks).                                                                                                                  |
+| Popup                   | **Enable Memento** turns the takeover on/off everywhere. Off removes Memento and restores X's own page without reloading; the setting (`memento:settings`) defaults to on. |
 
 ## Sync
 
-| Control / event     | Behaviour                                                                                                                                                                                                                                                                                            |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auto sync           | Runs after hydration when the archive is empty or any source lacks a complete success in the last five minutes.                                                                                                                                                                                      |
-| **Sync** button     | Runs a full sync of Bookmarks then Likes. Shows **Stop** while running.                                                                                                                                                                                                                              |
-| Page fetch          | Reads the embedded `BookmarkTimeline` / `likesQuery` query (id, name, variables) from the page stream, then paginates `api.x.com/graphql/<id>/<name>` with the session cookie, public web bearer and `ct0` CSRF token. 350ms between pages; one retry on 429/5xx.                                    |
-| Embedded first page | The payload already in the page stream is merged immediately, so the first page is in the archive even if a later request fails. Its post ids count as seen for that source's first complete sync.                                                                                                   |
-| Staged writes       | Each page is normalized and merged into IndexedDB through the background worker; the UI updates as pages arrive.                                                                                                                                                                                     |
-| Complete pass       | After a complete recognized pagination (matching source, terminal cursor, no cycle), posts with that source that were not seen get `removedAt`. Posts seen again clear it.                                                                                                                           |
-| Partial pass        | On error, unknown shape, wrong list, cursor cycle, GraphQL field errors alongside usable data, unreadable entries, cancellation or page cap nothing is marked removed; usable data is still archived and the source's `lastError` is stored and shown as "last sync incomplete" / "needs attention". |
-| Progress            | Toolbar button shows Stop; sync strip shows current source, page and found count; sidebar footer shows the latest sync time or running state.                                                                                                                                                        |
-| Toast               | Success: "History synced — N posts archived". Failure: plain-language reason (signed out, rate limited, endpoint changed, network).                                                                                                                                                                  |
+| Control / event     | Behaviour                                                                                                                                                                                                                                                                                             |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto sync           | Runs after hydration when the archive is empty or the last complete Bookmarks success is over an hour ago.                                                                                                                                                                                            |
+| **Sync** button     | Runs a full Bookmarks sync (Likes are never fetched). Shows **Stop** while running.                                                                                                                                                                                                                   |
+| Page fetch          | Reads the embedded `BookmarkTimeline` query from the page stream, reuses its first page as the sync seed, then paginates only the remaining pages from its cursor with the session cookie, public web bearer and `ct0` CSRF token. 350ms between fetched pages; one retry on 429/5xx.                 |     |
+| Embedded first page | The payload already in the page stream is merged immediately, so the first page is in the archive even if a later request fails. Its post ids and next cursor seed the sync, so the first page is not fetched again.                                                                                  |
+| Staged writes       | Each page is normalized and merged into IndexedDB through the background worker; the UI updates as pages arrive.                                                                                                                                                                                      |
+| Complete pass       | After a complete recognized pagination (matching source, terminal cursor, no cycle), posts not seen get `removedAt`. Posts seen again clear it.                                                                                                                                                       |
+| Partial pass        | On error, unknown shape, wrong list, cursor cycle, GraphQL field errors alongside usable data, unreadable entries, cancellation or page cap nothing is marked removed; usable data is still archived and the Bookmarks `lastError` is stored and shown as "last sync incomplete" / "needs attention". |
+| Progress            | Toolbar button shows Stop; sync strip shows current source, page and found count; sidebar footer shows the latest sync time or running state.                                                                                                                                                         |
+| Toast               | Success: "History synced — N posts archived". Failure: plain-language reason (signed out, rate limited, endpoint changed, network).                                                                                                                                                                   |
 
 ## Sidebar
 
 | Control               | Behaviour                                                                                                                                                      |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All posts             | Clears source and category filters; keeps search and facet filters.                                                                                            |
-| Bookmarks / Likes     | Sets source; counts are historical (posts ever archived from that source, including removed ones).                                                             |
+| All posts             | Clears the category filter; keeps search and facet filters.                                                                                                    |
+| All bookmarks         | Shows every archived bookmark, including removed ones (filter with **Removed**).                                                                               |
 | Uncategorized         | Shows posts whose effective categories are empty.                                                                                                              |
 | Category row          | Click selects/toggles the category; the count respects other filters. Edit button opens the category dialog. Categories stay in sync across open History tabs. |
 | + (heading)           | Opens the new-category dialog.                                                                                                                                 |
@@ -43,32 +44,32 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 
 | Control       | Behaviour                                                                                                                                                                                |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Heading       | Active source/category names joined with `·`, or "All posts"; edit button for an active category; post count and search phrase; "last sync incomplete" warning.                          |
+| Heading       | Active category name, or "All posts" / "Uncategorized"; edit button for an active category; post count and search phrase; "last sync incomplete" warning.                                |
 | Search        | Case-insensitive; terms are AND-ed. Searches author name/handle, post text, quoted author/text, link URLs and display URLs. `/` or `⌘K`/`Ctrl+K` focuses it. Clear button or Esc clears. |
 | Author        | Limits to one author handle; options show name, handle and count of posts matching other filters.                                                                                        |
 | Media         | All media / Has media / Video or GIF / Photo / Has links / Text only.                                                                                                                    |
 | Sort          | Newest first (default), Oldest first, Recently archived (first seen), Most liked (likes + reposts).                                                                                      |
-| Removed       | Toggle: only posts whose every recorded source is removed (no longer in Bookmarks or Likes).                                                                                             |
+| Removed       | Toggle: only posts no longer in your Bookmarks.                                                                                                                                          |
 | Clear filters | Resets search, author, media and Removed. Source and category stay.                                                                                                                      |
 | Sync / Stop   | Starts or cancels sync.                                                                                                                                                                  |
 
 ## Post card
 
-| Element                | Behaviour                                                                                                                                                   |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Author / avatar / name | Link to the profile on X in a new tab.                                                                                                                      |
-| Relative time          | Compact `3h` style; full localized date and time on hover.                                                                                                  |
-| Source pills           | Bookmarked / Liked. Dashed with "removed" when that source no longer contains the post.                                                                     |
-| Removed pill           | "No longer on your History" when every recorded source is removed.                                                                                          |
-| Text                   | Expanded t.co links, linked URLs; URLs are shortened for display and open externally.                                                                       |
-| Quoted card            | Quoted author, time, text and first four media items.                                                                                                       |
-| Media grid             | Up to four items; image or video poster links open the original image or mp4 in a new tab; play badge and duration for videos/GIFs; `+N` tile for overflow. |
-| Link chips             | Up to three expanded link domains, opening externally.                                                                                                      |
-| Category chips         | Colored chip per effective category; × removes it for this post (adds to hidden overrides, removes manual assignment).                                      |
-| Category button        | Opens the post category popover.                                                                                                                            |
-| Metrics                | Replies, reposts and likes at last capture, with full counts in tooltips.                                                                                   |
-| Open on X              | Links to `https://x.com/<handle>/status/<id>`.                                                                                                              |
-| Click / double click   | Click selects (or deselects) the card; double-click opens the post on X.                                                                                    |
+| Element                | Behaviour                                                                                                                                                                                                         |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Author / avatar / name | Link to the profile on X in a new tab.                                                                                                                                                                            |
+| Relative time          | Compact `3h` style; full localized date and time on hover.                                                                                                                                                        |
+| Bookmarked pill        | "Bookmarked"; dashed with "removed" when the post is no longer bookmarked.                                                                                                                                        |     |
+| Removed pill           | "No longer on your History" when the post is no longer in Bookmarks.                                                                                                                                              |
+| Text                   | Expanded t.co links, linked URLs; URLs are shortened for display and open externally.                                                                                                                             |
+| Quoted card            | Quoted author, time, text and first four media items.                                                                                                                                                             |
+| Media grid             | Up to four items; image or video poster links open the original image or mp4 in a new tab; play badge and duration for videos/GIFs; `+N` tile for overflow.                                                       |
+| Link chips             | Up to three expanded link domains, opening externally.                                                                                                                                                            |
+| Category chips         | Colored chip per effective category; × removes it for this post (adds to hidden overrides, removes manual assignment).                                                                                            |
+| Category button        | Opens the post category popover.                                                                                                                                                                                  |
+| Metrics                | Replies, reposts and likes at last capture, with full counts in tooltips.                                                                                                                                         |
+| Open on X              | Links to `https://x.com/<handle>/status/<id>`.                                                                                                                                                                    |
+| Click / double click   | Click selects (or deselects) the card; double-click opens the post on X. The feed is virtualized: only visible cards (plus overscan) are mounted, and keyboard selection scrolls the window to the selected post. |
 
 ## Category dialog
 

@@ -17,7 +17,13 @@ import { createBridgeClient } from "@/lib/bridge-client";
 import { type ArchiveBackend, createController } from "@/lib/controller";
 import { injectEarlyHostStyles, isHistoryPath, removeEarlyHostStyles } from "@/lib/host";
 import { installShortcuts } from "@/lib/shortcuts";
-import { loadCategories, loadSyncMeta, onArchiveStorageChanged } from "@/lib/storage";
+import {
+  loadCategories,
+  loadSettings,
+  loadSyncMeta,
+  onArchiveStorageChanged,
+  onSettingsChanged,
+} from "@/lib/storage";
 import "@/styles/fonts.css";
 import "@/styles/app.css";
 
@@ -34,6 +40,7 @@ export default defineContentScript({
   runAt: "document_start",
   main(ctx) {
     let routeActive = isHistoryPath();
+    let enabled = true;
     if (routeActive) injectEarlyHostStyles();
 
     const bridge = createBridgeClient();
@@ -154,10 +161,12 @@ export default defineContentScript({
         // `display: none` is set, so detach it while another X page is active.
         detachWindowShortcuts?.();
         detachWindowShortcuts = null;
+        hostObserver?.disconnect();
         ui.shadowHost.remove();
         return;
       }
       if (!document.body.contains(ui.shadowHost)) document.body.prepend(ui.shadowHost);
+      hostObserver?.observe(document, { childList: true });
       if (!detachWindowShortcuts) detachWindowShortcuts = installShortcuts(window, controller);
     };
 
@@ -166,6 +175,7 @@ export default defineContentScript({
       mounting = true;
       try {
         await waitForParsedDocument();
+        if (!enabled || !routeActive) return;
         void startArchive();
         if (!ui) {
           ui = await createShadowRootUi<{ root: Root; dispose: () => void }>(ctx, {
@@ -199,15 +209,22 @@ export default defineContentScript({
             },
           });
           hostObserver = new MutationObserver(() => {
-            if (mounted && routeActive && ui && !document.body.contains(ui.shadowHost)) {
+            if (
+              mounted &&
+              enabled &&
+              routeActive &&
+              ui &&
+              document.body &&
+              !document.body.contains(ui.shadowHost)
+            ) {
               document.body.prepend(ui.shadowHost);
             }
           });
-          hostObserver.observe(document, { childList: true, subtree: true });
+          if (routeActive && enabled) hostObserver.observe(document, { childList: true });
         }
         ui.mount();
         mounted = true;
-        setHostVisible(routeActive);
+        setHostVisible(routeActive && enabled);
       } finally {
         mounting = false;
       }
@@ -215,7 +232,7 @@ export default defineContentScript({
 
     const syncRoute = () => {
       routeActive = isHistoryPath();
-      if (!routeActive) {
+      if (!enabled || !routeActive) {
         removeEarlyHostStyles();
         setHostVisible(false);
         return;
@@ -227,6 +244,19 @@ export default defineContentScript({
       }
       void mount();
     };
+
+    const stopSettings = onSettingsChanged((settings) => {
+      enabled = settings.enabled;
+      syncRoute();
+    });
+    void loadSettings()
+      .then((settings) => {
+        enabled = settings.enabled;
+        syncRoute();
+      })
+      .catch(() => {
+        // Storage unavailable: keep the app on so the archive stays reachable.
+      });
 
     syncRoute();
 
@@ -240,6 +270,7 @@ export default defineContentScript({
       removeEarlyHostStyles();
       stopBridge();
       stopStorage();
+      stopSettings();
       bridge.dispose();
       controller.dispose();
       tabChannel?.removeEventListener("message", onChannelMessage);

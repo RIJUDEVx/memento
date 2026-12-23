@@ -181,13 +181,13 @@ describe("syncSource", () => {
 
   test("a repeated cursor with entries is an incomplete run", async () => {
     const result = await syncSource({
-      source: "likes",
-      query: { id: "q2", name: "likesQuery", variables: { cursor: null } },
+      source: "bookmarks",
+      query: baseQuery,
       delayMs: 0,
       sleep: async () => {},
       fetchPage: async () => ({
         ok: true,
-        payload: page(["1"], "same", "favorites_by_time_timeline_v2"),
+        payload: page(["1"], "same"),
       }),
       maxPages: 5,
     });

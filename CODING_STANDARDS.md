@@ -25,7 +25,7 @@ When a rule here disagrees with the toolchain, the toolchain wins and the doc is
   logic live in `src/lib/`.
 - Render dynamic post text as React text nodes. Only URLs are turned into anchors by
   `RichText`; never inject post HTML and never use `dangerouslySetInnerHTML`.
-- Lists are keyed by stable ids (post id, category id, entry id, source id).
+- Lists are keyed by stable ids (post id, category id, entry id).
 - Dialogs and popovers come from `@ui-sdk/react` through the wrappers in `src/ui/`.
   Do not hand-roll `role="dialog"`, menu or listbox behaviour. Native `<select>` and
   `<input type="checkbox">` are fine and used as-is.
@@ -36,8 +36,8 @@ When a rule here disagrees with the toolchain, the toolchain wins and the doc is
   `content.tsx`, `bridge.content.ts`, `background.ts`, `preview.html`.
 - `bridge.content.ts` runs in `world: "MAIN"` at `document_start` on all of x.com and
   Twitter. It captures X's stream scripts, follows history navigation and answers the
-  UI's fetch messages. It must only fetch the two allowed GraphQL operations
-  (`BookmarkTimeline`, `likesQuery`) on `api.x.com` and the two History routes on the
+  UI's fetch messages. It must only fetch the one allowed GraphQL operation
+  (`BookmarkTimeline`) on `api.x.com` and the one Bookmarks route (`/i/history`) on the
   current origin. Never turn it into a general fetch proxy.
 - `content.tsx` runs in the isolated world at `document_start`. It only touches page
   styles through `src/lib/host.ts`, mounts React with `createShadowRootUi` into a
@@ -66,18 +66,18 @@ When a rule here disagrees with the toolchain, the toolchain wins and the doc is
 - `controller.ts` is the single place that orchestrates sync, category edits, query
   state, selection, dialogs and toasts. Components call controller methods and read
   `appStore`. `createController` takes its backend and bridge as arguments so tests and
-  the preview can substitute in-memory adapters. Every per-source sync attempt and
+  the preview can substitute in-memory adapters. Every sync attempt and
   exception records its own `complete: false` + `lastError`, even when an error is
   thrown mid-run.
 - Sync logic in `sync.ts` is pure with respect to its injected `fetchPage`. A run is
-  complete only after a recognized timeline for the requested source reaches a
+  complete only after a recognized Bookmarks timeline reaches a
   terminal cursor; unknown shapes, wrong-list payloads, cursor cycles and unrecognised
   responses return `complete: false`. A usable page that arrives with GraphQL `errors`
   is still archived, but the run ends incomplete. Non-tombstone entries that fail to
   parse contribute their `rest_id` to seen ids when readable; otherwise the run ends
   incomplete. Removal is only requested after `result.complete` is true, receives the
   run's start time so newly seen posts from concurrent syncs are skipped, and ids from
-  the embedded first page count as seen for the first complete sync of a source.
+  the embedded first page seeds the sync so it is not fetched again.
 - Category rules are evaluated live by `categorize.ts`. Do not cache effective
   categories in storage; only manual/hidden ids are persisted per post.
 
@@ -99,7 +99,7 @@ When a rule here disagrees with the toolchain, the toolchain wins and the doc is
 ## Network, privacy and security
 
 - The extension only talks to X: the page itself, History HTML routes it already owns,
-  and the two GraphQL History operations on `api.x.com`. No other remote requests, no
+  and the one Bookmarks GraphQL operation on `api.x.com`. No other remote requests, no
   telemetry, no remote code.
 - Do not persist cookies, CSRF tokens, bearer tokens or user ids. The bridge reads
   `ct0` from `document.cookie` at request time; the rest of the request uses X's public

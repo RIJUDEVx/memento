@@ -1,13 +1,19 @@
 import { PopoverClose, PopoverTitle } from "@ui-sdk/react/popover";
 
-import { useAppState, useController } from "@/components/AppContext";
+import { useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
 import type { DerivedPost } from "@/lib/categorize";
+import type { Category } from "@/lib/types";
 import { GlassPopover, GlassPopoverContent, GlassPopoverTrigger } from "@/ui/Popover";
 
-export default function PostCategoryMenu({ derived }: { derived: DerivedPost }) {
+export default function PostCategoryMenu({
+  derived,
+  categories,
+}: {
+  derived: DerivedPost;
+  categories: readonly Category[];
+}) {
   const controller = useController();
-  const { categories } = useAppState();
   const { post } = derived;
   const assigned = new Set(derived.categories);
 

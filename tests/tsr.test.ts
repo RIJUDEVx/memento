@@ -22,14 +22,10 @@ describe("X TSR streams", () => {
     });
   });
 
-  test("extracts likesQuery as well", () => {
+  test("ignores likesQuery descriptors now that Likes are not archived", () => {
     const script = `($_TSR.router=($R=>$R[0]={matches:[{likesQuery:{id:"likesId",name:"likesQuery",variables:{userId:"42",count:20,cursor:null}}}]})($R["tsr"]));`;
     const queries = extractQueries(parseTsrStream([script]));
-    expect(queries.likes).toEqual({
-      id: "likesId",
-      name: "likesQuery",
-      variables: { userId: "42", count: 20, cursor: null },
-    });
+    expect(queries).toEqual({});
   });
 
   test("extracts serialized GraphQL payload strings from inline scripts", () => {
@@ -54,15 +50,15 @@ describe("X TSR streams", () => {
     expect(inlineScriptsFromHtml(html)).toEqual(["window.a = 1;", 'window.b = "x";']);
   });
 
-  test("inspects combined scripts for queries and payloads", () => {
-    const payload = { data: { likes: { timeline: { instructions: [] } } } };
-    const router = `$_TSR.router=($R=>$R[0]={likesQuery:{id:"likes1",name:"likesQuery",variables:{userId:"7",count:20}}})($R["tsr"]);`;
+  test("inspects combined scripts for the bookmark query and payloads", () => {
+    const payload = { data: { bookmark_timeline_v2: { timeline: { instructions: [] } } } };
+    const router = `$_TSR.router=($R=>$R[0]={bookmarksQuery:{id:"bm1",name:"BookmarkTimeline",variables:{count:20}}})($R["tsr"]);`;
     const value = `value:${JSON.stringify(JSON.stringify(payload))}`;
     const inspection = inspectTsrScripts([
       router,
       `($R=>$R[1].next($R[2]={result:${value}}))($R["tsr"]);`,
     ]);
-    expect(inspection.queries.likes?.id).toBe("likes1");
+    expect(inspection.queries.bookmarks?.id).toBe("bm1");
     expect(inspection.payloads).toEqual([payload]);
   });
 });

@@ -681,14 +681,23 @@
 }
 
 .feed {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
   width: 100%;
   max-width: 860px;
   margin: 0 auto;
   padding: 0;
   list-style: none;
+}
+
+.feed-virtual {
+  position: relative;
+}
+
+.feed-row {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  padding-bottom: 12px;
 }
 
 .post-card {
@@ -700,8 +709,6 @@
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow);
-  content-visibility: auto;
-  contain-intrinsic-size: 280px;
   transition:
     border-color 120ms ease,
     box-shadow 120ms ease;

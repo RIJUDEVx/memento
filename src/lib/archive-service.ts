@@ -28,7 +28,8 @@ export type ArchiveRequest =
   | { type: "archive:toggle-category"; postId: string; categoryId: string; assigned: boolean }
   | { type: "categories:upsert"; category: Category }
   | { type: "categories:delete"; id: string }
-  | { type: "sync:set-source"; source: SourceId; state: SyncSourceMeta };
+  | { type: "sync:set-source"; source: SourceId; state: SyncSourceMeta }
+  | { type: "archive:prune-legacy" };
 
 export type ArchiveResponse =
   | { ok: true; posts: Post[]; categories?: Category[]; syncMeta?: SyncMeta }
@@ -216,6 +217,8 @@ export function isArchiveRequest(value: unknown): value is ArchiveRequest {
       return typeof value.id === "string" && value.id.length > 0;
     case "sync:set-source":
       return isSourceId(value.source) && isSyncSourceMeta(value.state);
+    case "archive:prune-legacy":
+      return true;
     default:
       return false;
   }
@@ -271,6 +274,10 @@ async function execute(
       const next: SyncMeta = { ...current, [request.source]: request.state };
       await syncMetaStore.save(next);
       return { ok: true, posts: [], syncMeta: next };
+    }
+    case "archive:prune-legacy": {
+      await db.pruneLegacy();
+      return { ok: true, posts: [] };
     }
   }
 }

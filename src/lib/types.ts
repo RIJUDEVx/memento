@@ -1,6 +1,6 @@
-export type SourceId = "bookmarks" | "likes";
+export type SourceId = "bookmarks";
 
-export const SOURCE_IDS: readonly SourceId[] = ["bookmarks", "likes"];
+export const SOURCE_IDS: readonly SourceId[] = ["bookmarks"];
 
 export interface Author {
   id: string;
@@ -98,13 +98,11 @@ export interface Category {
   createdAt: number;
 }
 
-export type SourceFilter = "all" | SourceId;
 export type CategoryFilter = "all" | "uncategorized" | string;
 export type MediaFilter = "any" | "media" | "video" | "image" | "links" | "none";
 export type SortOrder = "newest" | "oldest" | "saved" | "popular";
 
 export interface ArchiveQuery {
-  source: SourceFilter;
   category: CategoryFilter;
   search: string;
   author: string;
@@ -114,7 +112,6 @@ export interface ArchiveQuery {
 }
 
 export const DEFAULT_QUERY: ArchiveQuery = {
-  source: "all",
   category: "all",
   search: "",
   author: "",
@@ -132,7 +129,6 @@ export interface AuthorFacet {
 export interface FacetCounts {
   categories: Record<string, number>;
   uncategorized: number;
-  sources: Record<SourceId, number>;
   authors: AuthorFacet[];
   total: number;
 }
@@ -156,12 +152,10 @@ export interface SyncSourceMeta {
 
 export interface SyncMeta {
   bookmarks: SyncSourceMeta;
-  likes: SyncSourceMeta;
 }
 
 export const EMPTY_SYNC_META: SyncMeta = {
   bookmarks: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
-  likes: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
 };
 
 export interface SyncProgress {

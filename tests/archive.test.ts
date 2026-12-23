@@ -61,32 +61,35 @@ describe("archive merging", () => {
     });
   });
 
-  test("adds a second source while keeping the first", () => {
+  test("re-merging a bookmark updates lastSeenAt without resetting firstSeenAt", () => {
     const bookmarked = mergePost(undefined, content(), "bookmarks", 1000);
-    const both = mergePost(bookmarked, content(), "likes", 2000);
-    expect(both.sources.bookmarks).toEqual({
+    const again = mergePost(bookmarked, content(), "bookmarks", 2000);
+    expect(again.sources.bookmarks).toEqual({
       firstSeenAt: 1000,
-      lastSeenAt: 1000,
+      lastSeenAt: 2000,
       removedAt: null,
     });
-    expect(both.sources.likes).toEqual({ firstSeenAt: 2000, lastSeenAt: 2000, removedAt: null });
   });
 
   test("a tweet that reappears after removal becomes active again", () => {
-    const post = mergePost(undefined, content(), "likes", 1000);
-    const removed = markSourceRemoved([post], "likes", new Set(), 2000)[0];
-    expect(removed.sources.likes?.removedAt).toBe(2000);
-    const back = mergePost(removed, content(), "likes", 3000);
-    expect(back.sources.likes).toEqual({ firstSeenAt: 1000, lastSeenAt: 3000, removedAt: null });
+    const post = mergePost(undefined, content(), "bookmarks", 1000);
+    const removed = markSourceRemoved([post], "bookmarks", new Set(), 2000)[0];
+    expect(removed.sources.bookmarks?.removedAt).toBe(2000);
+    const back = mergePost(removed, content(), "bookmarks", 3000);
+    expect(back.sources.bookmarks).toEqual({
+      firstSeenAt: 1000,
+      lastSeenAt: 3000,
+      removedAt: null,
+    });
   });
 
   test("markSourceRemoved only touches unseen posts from that source that were active", () => {
     const first = mergePost(undefined, content({ id: "1" }), "bookmarks", 1000);
-    const second = mergePost(undefined, content({ id: "2" }), "likes", 1000);
-    const changed = markSourceRemoved([first, second], "bookmarks", new Set(), 5000);
+    const second = mergePost(undefined, content({ id: "2" }), "bookmarks", 1000);
+    const changed = markSourceRemoved([first, second], "bookmarks", new Set(["2"]), 5000);
     expect(changed.map((post) => post.id)).toEqual(["1"]);
     expect(changed[0].sources.bookmarks?.removedAt).toBe(5000);
-    const again = markSourceRemoved([...changed, second], "bookmarks", new Set(), 6000);
+    const again = markSourceRemoved([...changed, second], "bookmarks", new Set(["2"]), 6000);
     expect(again).toEqual([]);
   });
 

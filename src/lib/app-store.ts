@@ -35,14 +35,11 @@ export interface AppState {
   toast: ToastState | null;
 }
 
-export function initialQueryForPath(pathname: string): ArchiveQuery {
-  return {
-    ...DEFAULT_QUERY,
-    source: /\/i\/history\/likes\/?$/.test(pathname) ? "likes" : "all",
-  };
+export function initialQueryForPath(_pathname = "/i/history"): ArchiveQuery {
+  return { ...DEFAULT_QUERY };
 }
 
-export function initialState(pathname = "/i/history"): AppState {
+export function initialState(_pathname = "/i/history"): AppState {
   return {
     ready: false,
     loadError: null,
@@ -51,7 +48,7 @@ export function initialState(pathname = "/i/history"): AppState {
     syncMeta: null,
     queries: {},
     progress: IDLE_SYNC_PROGRESS,
-    query: initialQueryForPath(pathname),
+    query: initialQueryForPath(_pathname),
     selectedPostId: null,
     dialog: null,
     toast: null,
@@ -103,7 +100,6 @@ export function mergePostLists(current: readonly Post[], incoming: readonly Post
 
 export function hasActiveFilters(query: ArchiveQuery): boolean {
   return (
-    query.source !== "all" ||
     query.category !== "all" ||
     query.search.trim() !== "" ||
     query.author !== "" ||

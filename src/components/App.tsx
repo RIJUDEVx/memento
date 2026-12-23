@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -32,6 +32,23 @@ function SyncStrip() {
 function Shell() {
   const controller = useController();
   const state = useAppState();
+  const feedScrollRef = useRef<HTMLDivElement>(null);
+  const feedKey = `${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`;
+  const prevFeedKeyRef = useRef(feedKey);
+  // Callback identity changes with feedKey, so React re-runs it on filter
+  // changes; reset scroll there instead of remounting the scroll element
+  // (which would discard the virtualizer measurement cache).
+  const feedScrollCallback = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      feedScrollRef.current = node;
+      if (prevFeedKeyRef.current !== feedKey) {
+        prevFeedKeyRef.current = feedKey;
+        node.scrollTop = 0;
+      }
+    },
+    [feedKey],
+  );
   const derived = useMemo(
     () => derivePosts(state.posts, state.categories),
     [state.posts, state.categories],
@@ -67,14 +84,21 @@ function Shell() {
 
   return (
     <div className="memento-root" tabIndex={-1}>
-      <Sidebar facets={facets} />
+      <Sidebar
+        facets={facets}
+        query={state.query}
+        postCount={state.posts.length}
+        categories={state.categories}
+        syncMeta={state.syncMeta}
+        progress={state.progress}
+      />
       <div className="workspace">
         <div className="top-area">
           <Toolbar facets={facets} visibleCount={visible.length} />
           <SyncStrip />
         </div>
-        <div className="feed-scroll">
-          <PostList visible={visible} />
+        <div className="feed-scroll" ref={feedScrollCallback}>
+          <PostList visible={visible} categories={state.categories} scrollRef={feedScrollRef} />
         </div>
       </div>
       {state.dialog ? (

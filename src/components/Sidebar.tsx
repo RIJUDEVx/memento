@@ -1,23 +1,30 @@
-import { useAppState, useController } from "@/components/AppContext";
+import { memo } from "react";
+
+import { useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
 import { formatSyncedAt } from "@/lib/format";
-import type { FacetCounts, SourceId } from "@/lib/types";
+import type { ArchiveQuery, Category, FacetCounts, SyncMeta, SyncProgress } from "@/lib/types";
 
-const SOURCES: { id: SourceId; label: string; icon: "bookmark" | "heart" }[] = [
-  { id: "bookmarks", label: "Bookmarks", icon: "bookmark" },
-  { id: "likes", label: "Likes", icon: "heart" },
-];
-
-export default function Sidebar({ facets }: { facets: FacetCounts }) {
+function Sidebar({
+  facets,
+  query,
+  postCount,
+  categories,
+  syncMeta,
+  progress,
+}: {
+  facets: FacetCounts;
+  query: ArchiveQuery;
+  postCount: number;
+  categories: readonly Category[];
+  syncMeta: SyncMeta | null;
+  progress: SyncProgress;
+}) {
   const controller = useController();
-  const { query, posts, categories, syncMeta, progress } = useAppState();
-  const allActive = query.source === "all" && query.category === "all";
-  const lastSuccess = Math.max(
-    syncMeta?.bookmarks.lastSuccessAt ?? 0,
-    syncMeta?.likes.lastSuccessAt ?? 0,
-  );
-  const syncError = syncMeta?.bookmarks.lastError ?? syncMeta?.likes.lastError ?? null;
+  const allActive = query.category === "all";
+  const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
+  const syncError = syncMeta?.bookmarks.lastError ?? null;
 
   return (
     <aside className="sidebar">
@@ -31,33 +38,17 @@ export default function Sidebar({ facets }: { facets: FacetCounts }) {
 
       <nav className="side-nav" aria-label="Archive views">
         <div className="nav-section">
-          <p className="nav-heading">History</p>
+          <p className="nav-heading">Bookmarks</p>
           <button
             type="button"
             className={`nav-item ${allActive ? "is-active" : ""}`}
             aria-current={allActive ? "page" : undefined}
             onClick={() => controller.showAllPosts()}
           >
-            <Icon name="tag" size={15} />
-            <span className="nav-label">All posts</span>
-            <span className="nav-count">{posts.length}</span>
+            <Icon name="bookmark" size={15} />
+            <span className="nav-label">All bookmarks</span>
+            <span className="nav-count">{postCount}</span>
           </button>
-          {SOURCES.map((source) => {
-            const active = query.source === source.id;
-            return (
-              <button
-                key={source.id}
-                type="button"
-                className={`nav-item ${active ? "is-active" : ""}`}
-                aria-pressed={active}
-                onClick={() => controller.setQuery({ source: source.id })}
-              >
-                <Icon name={source.icon} size={15} />
-                <span className="nav-label">{source.label}</span>
-                <span className="nav-count">{facets.sources[source.id]}</span>
-              </button>
-            );
-          })}
         </div>
 
         <div className="nav-section">
@@ -148,9 +139,11 @@ export default function Sidebar({ facets }: { facets: FacetCounts }) {
           <kbd>c</kbd> categorize <kbd>o</kbd> open
         </p>
         <p className="local-note">
-          <Icon name="tick" size={12} /> Stored on this device only
+          <Icon name="tick" size={12} /> Bookmarks only · stored on this device
         </p>
       </footer>
     </aside>
   );
 }
+
+export default memo(Sidebar);

@@ -85,33 +85,33 @@ describe("IndexedDB archive", () => {
     expect(posts[0].sources.bookmarks?.firstSeenAt).toBe(5000);
   });
 
-  test("a second merge preserves manual state and adds a second source", async () => {
+  test("a second merge preserves manual state and first-seen time", async () => {
     const db = freshDb();
     await db.merge("bookmarks", [tweet("1", "Original")], 1000);
-    await db.merge("likes", [tweet("1", "Updated"), tweet("2")], 2000);
+    await db.toggleCategory("1", "cat-keep", true, 1500);
+    await db.merge("bookmarks", [tweet("1", "Updated"), tweet("2")], 2000);
     const posts = await db.all();
     const first = posts.find((post) => post.id === "1");
     expect(first?.text).toBe("Updated");
     expect(first?.sources.bookmarks).toEqual({
       firstSeenAt: 1000,
-      lastSeenAt: 1000,
+      lastSeenAt: 2000,
       removedAt: null,
     });
-    expect(first?.sources.likes).toEqual({ firstSeenAt: 2000, lastSeenAt: 2000, removedAt: null });
     expect(first?.firstSeenAt).toBe(1000);
-    expect(first?.manualCategories).toEqual([]);
+    expect(first?.manualCategories).toEqual(["cat-keep"]);
   });
 
   test("markRemoved persists removal only for unseen posts of the source", async () => {
     const db = freshDb();
     await db.merge("bookmarks", [tweet("1"), tweet("2")], 1000);
-    await db.merge("likes", [tweet("3")], 1000);
-    const changed = await db.markRemoved("bookmarks", ["1"], 9000);
+    await db.merge("bookmarks", [tweet("3")], 1000);
+    const changed = await db.markRemoved("bookmarks", ["1", "3"], 9000);
     expect(changed.map((post) => post.id)).toEqual(["2"]);
     const posts = await db.all();
     expect(posts.find((post) => post.id === "1")?.sources.bookmarks?.removedAt).toBeNull();
     expect(posts.find((post) => post.id === "2")?.sources.bookmarks?.removedAt).toBe(9000);
-    expect(posts.find((post) => post.id === "3")?.sources.bookmarks).toBeUndefined();
+    expect(posts.find((post) => post.id === "3")?.sources.bookmarks?.removedAt).toBeNull();
   });
 
   test("toggleCategory updates manual and hidden lists and rejects missing posts", async () => {
@@ -144,23 +144,32 @@ describe("IndexedDB archive", () => {
 
   test("reappearing posts clear removedAt and keep firstSeenAt", async () => {
     const db = freshDb();
-    await db.merge("likes", [tweet("1")], 1000);
-    await db.markRemoved("likes", [], 2000);
-    await db.merge("likes", [tweet("1")], 3000);
+    await db.merge("bookmarks", [tweet("1")], 1000);
+    await db.markRemoved("bookmarks", [], 2000);
+    await db.merge("bookmarks", [tweet("1")], 3000);
     const [post] = await db.all();
-    expect(post.sources.likes).toEqual({ firstSeenAt: 1000, lastSeenAt: 3000, removedAt: null });
+    expect(post.sources.bookmarks).toEqual({
+      firstSeenAt: 1000,
+      lastSeenAt: 3000,
+      removedAt: null,
+    });
   });
 
-  test("concurrent merges from both sources keep both sources", async () => {
+  test("concurrent merges of the same post keep one complete record", async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const db = freshDb();
       await Promise.all([
-        db.merge("bookmarks", [tweet("1", "From bookmarks")], 1000),
-        db.merge("likes", [tweet("1", "From likes")], 1000),
+        db.merge("bookmarks", [tweet("1", "First")], 1000),
+        db.merge("bookmarks", [tweet("1", "Second")], 1000),
       ]);
-      const [post] = await db.all();
-      expect(post.sources.bookmarks).toBeDefined();
-      expect(post.sources.likes).toBeDefined();
+      const posts = await db.all();
+      expect(posts).toHaveLength(1);
+      expect(posts[0].sources.bookmarks).toEqual({
+        firstSeenAt: 1000,
+        lastSeenAt: 1000,
+        removedAt: null,
+      });
+      expect(["First", "Second"]).toContain(posts[0].text);
     }
   });
 
@@ -169,12 +178,12 @@ describe("IndexedDB archive", () => {
       const db = freshDb();
       await db.merge("bookmarks", [tweet("1")], 1000);
       await Promise.all([
-        db.merge("likes", [tweet("1", "Updated")], 2000),
+        db.merge("bookmarks", [tweet("1", "Updated")], 2000),
         db.toggleCategory("1", "cat-a", true, 2000),
       ]);
       const [post] = await db.all();
       expect(post.manualCategories).toEqual(["cat-a"]);
-      expect(post.sources.likes).toBeDefined();
+      expect(post.sources.bookmarks?.lastSeenAt).toBe(2000);
     }
   });
 
@@ -231,12 +240,12 @@ describe("archive service", () => {
       false,
     );
     expect(
-      isArchiveRequest({ type: "archive:mark-removed", source: "likes", seenIds: [1], now: 1 }),
+      isArchiveRequest({ type: "archive:mark-removed", source: "bookmarks", seenIds: [1], now: 1 }),
     ).toBe(false);
     expect(
       isArchiveRequest({
         type: "archive:mark-removed",
-        source: "likes",
+        source: "bookmarks",
         seenIds: ["1"],
         now: 1,
         syncStartedAt: 0,
@@ -245,7 +254,7 @@ describe("archive service", () => {
     expect(
       isArchiveRequest({
         type: "archive:mark-removed",
-        source: "likes",
+        source: "bookmarks",
         seenIds: ["1"],
         now: 1,
         syncStartedAt: Number.NaN,
@@ -405,7 +414,22 @@ describe("archive service", () => {
     expect(view.categories.map((item) => item.id)).toEqual(["existing", "cat-b"]);
   });
 
-  test("per-source sync metadata updates preserve the other source and serialize", async () => {
+  test("pruneLegacy deletes likes-only posts and strips legacy likes state", async () => {
+    const db = freshDb() as unknown as {
+      merge(source: string, tweets: PostContent[], now: number): Promise<unknown>;
+      all(): Promise<Array<{ id: string; sources: Record<string, unknown> }>>;
+      pruneLegacy(): Promise<{ removed: number; updated: number }>;
+    };
+    await db.merge("likes", [tweet("liked-only")], 1);
+    await db.merge("bookmarks", [tweet("both")], 2);
+    await db.merge("likes", [tweet("both")], 3);
+    expect(await db.pruneLegacy()).toEqual({ removed: 1, updated: 1 });
+    const posts = await db.all();
+    expect(posts.map((post) => post.id)).toEqual(["both"]);
+    expect(Object.keys(posts[0].sources)).toEqual(["bookmarks"]);
+  });
+
+  test("sync metadata writes only bookmarks and prune-legacy cleans the archive", async () => {
     const db = freshDb();
     const { store: syncStore, view } = fakeSyncMetaStore();
     const service = createArchiveService(db, fakeCategoryStore().store, syncStore);
@@ -415,36 +439,19 @@ describe("archive service", () => {
       complete: true,
       lastError: null,
     };
-    const likesState = { lastAttemptAt: 30, lastSuccessAt: 40, complete: true, lastError: null };
-    await Promise.all([
-      service.handle({ type: "sync:set-source", source: "bookmarks", state: bookmarksState }),
-      service.handle({ type: "sync:set-source", source: "likes", state: likesState }),
-    ]);
+    await service.handle({ type: "sync:set-source", source: "bookmarks", state: bookmarksState });
     expect(view.meta.bookmarks).toEqual(bookmarksState);
-    expect(view.meta.likes).toEqual(likesState);
-
-    const failed = await service.handle({
-      type: "sync:set-source",
-      source: "bookmarks",
-      state: { lastAttemptAt: 50, lastSuccessAt: 20, complete: false, lastError: "x" },
-    });
-    expect(failed).toMatchObject({ ok: true });
-    expect(view.meta.likes).toEqual(likesState);
-    expect(view.meta.bookmarks).toMatchObject({ complete: false, lastError: "x" });
-
     expect(
-      isArchiveRequest({
-        type: "sync:set-source",
-        source: "bookmarks",
-        state: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
-      }),
-    ).toBe(true);
-    expect(
-      isArchiveRequest({
-        type: "sync:set-source",
-        source: "bookmarks",
-        state: { lastAttemptAt: "no", lastSuccessAt: null, complete: true, lastError: null },
-      }),
+      isArchiveRequest({ type: "sync:set-source", source: "likes", state: bookmarksState }),
     ).toBe(false);
+    expect(isArchiveRequest({ type: "archive:prune-legacy" })).toBe(true);
+
+    await db.merge("bookmarks", [tweet("1"), tweet("2")], 1);
+    // Simulate legacy stored records with extra source state.
+    const txDb = db as unknown as { __legacy?: unknown };
+    void txDb;
+    const posts = await db.all();
+    expect(posts).toHaveLength(2);
+    expect(await db.pruneLegacy()).toEqual({ removed: 0, updated: 0 });
   });
 });

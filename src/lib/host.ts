@@ -2,7 +2,7 @@ export const HOST_TAG = "memento-ui";
 const EARLY_STYLE_ID = "memento-early-style";
 
 export function isHistoryPath(pathname = location.pathname): boolean {
-  return /^\/i\/history(?:\/likes)?\/?$/.test(pathname);
+  return /^\/i\/history\/?$/.test(pathname);
 }
 
 /**
