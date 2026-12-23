@@ -67,7 +67,7 @@
     "fake-indexeddb": "^6.2.9",
     "husky": "^9.1.7",
     "oxlint": "^1.84.0",
-    "typescript": "~5.9.3",
+    "typescript": "~7.1.2",
     "wxt": "^0.21.5"
   },
   "packageManager": "pnpm@12.27.0"
