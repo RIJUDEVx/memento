@@ -82,6 +82,7 @@ export interface ArchiveController {
   selectPost(id: string | null): void;
   moveSelection(delta: number): void;
   openSelected(): void;
+  copyLink(url: string): Promise<void>;
   openCategoryDialog(category?: Category | null, attachToPostId?: string | null): void;
   closeCategoryDialog(): void;
   saveCategory(input: CategoryInput): Promise<void>;
@@ -468,6 +469,16 @@ export function createController(options: ControllerOptions): ArchiveController 
         ? state.posts.find((item) => item.id === state.selectedPostId)
         : undefined;
       if (post) openExternal(postUrl(post));
+    },
+
+    async copyLink(url) {
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+        await navigator.clipboard.writeText(url);
+        showToast("success", "Link copied");
+      } catch {
+        showToast("error", "Could not copy the link");
+      }
     },
 
     openCategoryDialog(category = null, attachToPostId = null) {

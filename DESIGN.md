@@ -37,14 +37,18 @@ scrolls underneath.
 One card answers: who wrote it, when, where it was saved from, what it says, what it
 quotes or links to, and where it is filed.
 
-- **Header:** avatar, display name, verified mark when known, `@handle`, relative time
-  with full timestamp in the title, a "Bookmarked" pill (dashed with "removed" when the
-  post is no longer in Bookmarks), and a "No longer in your Bookmarks" pill when
-  removed. Open-on-X icon button at the far right.
-- **Body:** post text with expanded URLs turned into links, a compact quoted-post card
-  if present, a media grid (single item 16:9 capped at 360px tall; two to four items in
-  a 2-column grid; extra items collapse into a `+N` tile; videos and GIFs show a play
-  badge and duration), and up to three link chips.
+- **Header:** avatar, display name, verified mark when known, `@handle` (click filters
+  the archive by that author), relative time with full timestamp in the title, a
+  "Bookmarked" pill (dashed with "removed" when the post is no longer in Bookmarks),
+  and a "No longer in your Bookmarks" pill when removed. Copy-link icon button at the
+  far right; the footer keeps the Open on X link.
+- **Body:** post text with expanded URLs turned into links. Long text collapses behind
+  an X-style **Show more / Show less** (6 lines for posts, 3 for quoted posts) with the
+  post language and automatic text direction. A compact quoted-post card follows when
+  present. Media uses X-style 1–4 layouts (single media keeps its stored aspect ratio,
+  clamped; three items span the first cell tall; overflow collapses into a `+N` tile;
+  videos/GIFs show a play badge, kind badge and duration) and opens an in-app gallery
+  viewer on click. Up to three link chips show, with `+N more` expanding the rest.
   Images and posters are lazy-loaded without a referrer.
 - **Footer:** category chips (colored dot, name, remove ×), a dashed **+ Category**
   button that opens the category popover, engagement counts from the last sync

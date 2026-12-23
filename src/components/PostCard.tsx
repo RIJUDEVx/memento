@@ -1,10 +1,10 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 
 import { useController } from "@/components/AppContext";
+import ExpandableText from "@/components/ExpandableText";
 import Icon from "@/components/Icon";
 import MediaGrid from "@/components/MediaGrid";
 import PostCategoryMenu from "@/components/PostCategoryMenu";
-import RichText from "@/components/RichText";
 import { type DerivedPost, isRemoved } from "@/lib/categorize";
 import {
   formatCompact,
@@ -63,21 +63,24 @@ function QuotedCard({ quoted }: { quoted: QuotedPost }) {
           {quoted.author.name}
         </a>
         {quoted.author.verified ? (
-          <span className="verified" title="Verified">
+          <span className="verified" title="Verified" role="img" aria-label="Verified account">
             <Icon name="verified" size={13} />
           </span>
         ) : null}
         <span className="author-handle">@{quoted.author.handle}</span>
         <span className="dot-sep">·</span>
-        <span className="quoted-time" title={formatFullDate(quoted.createdAt)}>
-          {formatPostTime(quoted.createdAt)}
-        </span>
+        <a
+          className="quoted-time"
+          href={xPostUrl(quoted.author.handle, quoted.id)}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={`${formatFullDate(quoted.createdAt)} · Open quoted post`}
+          onClick={stop}
+        >
+          <time dateTime={toIsoDate(quoted.createdAt)}>{formatPostTime(quoted.createdAt)}</time>
+        </a>
       </div>
-      {quoted.text ? (
-        <div className="quoted-text">
-          <RichText text={quoted.text} />
-        </div>
-      ) : null}
+      {quoted.text ? <ExpandableText text={quoted.text} compact className="quoted-text" /> : null}
       <QuotedMedia media={quoted.media} />
     </div>
   );
@@ -107,6 +110,7 @@ function PostCard({
 }) {
   const controller = useController();
   const { post } = derived;
+  const [showAllLinks, setShowAllLinks] = useState(false);
   const assigned = categories.filter((category) => derived.categories.includes(category.id));
   const removed = isRemoved(post);
 
@@ -149,11 +153,21 @@ function PostCard({
               {post.author.name}
             </a>
             {post.author.verified ? (
-              <span className="verified" title="Verified">
+              <span className="verified" title="Verified" role="img" aria-label="Verified account">
                 <Icon name="verified" size={14} />
               </span>
             ) : null}
-            <span className="author-handle">@{post.author.handle}</span>
+            <button
+              type="button"
+              className="author-handle author-filter"
+              title={`Show posts from @${post.author.handle}`}
+              onClick={(event) => {
+                stop(event);
+                controller.setQuery({ author: post.author.handle });
+              }}
+            >
+              @{post.author.handle}
+            </button>
             <span className="dot-sep">·</span>
             <time dateTime={toIsoDate(post.createdAt)} title={formatFullDate(post.createdAt)}>
               {formatPostTime(post.createdAt)}
@@ -179,23 +193,22 @@ function PostCard({
             {removed ? <span className="removed-pill">No longer in your Bookmarks</span> : null}
           </div>
         </div>
-        <a
+        <button
+          type="button"
           className="icon-button"
-          href={xPostUrl(post.author.handle, post.id)}
-          target="_blank"
-          rel="noreferrer noopener"
-          title="Open on X"
-          aria-label="Open on X"
-          onClick={stop}
+          title="Copy link"
+          aria-label="Copy link"
+          onClick={(event) => {
+            stop(event);
+            void controller.copyLink(xPostUrl(post.author.handle, post.id));
+          }}
         >
-          <Icon name="arrowUpRight" size={16} />
-        </a>
+          <Icon name="link" size={16} />
+        </button>
       </header>
 
       {post.text ? (
-        <div className="post-text">
-          <RichText text={post.text} />
-        </div>
+        <ExpandableText text={post.text} className="post-text" lang={post.lang} />
       ) : null}
 
       {post.quoted ? <QuotedCard quoted={post.quoted} /> : null}
@@ -204,7 +217,7 @@ function PostCard({
 
       {post.links.length > 0 ? (
         <div className="post-links">
-          {post.links.slice(0, 3).map((link) => (
+          {(showAllLinks ? post.links : post.links.slice(0, 3)).map((link) => (
             <a
               key={link.url}
               className="link-card"
@@ -218,7 +231,17 @@ function PostCard({
             </a>
           ))}
           {post.links.length > 3 ? (
-            <span className="more-links">+{post.links.length - 3}</span>
+            <button
+              type="button"
+              className="more-links"
+              aria-expanded={showAllLinks}
+              onClick={(event) => {
+                stop(event);
+                setShowAllLinks((value) => !value);
+              }}
+            >
+              {showAllLinks ? "Show less" : `+${post.links.length - 3} more`}
+            </button>
           ) : null}
         </div>
       ) : null}
@@ -248,18 +271,43 @@ function PostCard({
         <div className="post-foot-right">
           {post.metrics ? (
             <div className="metrics" aria-label="Engagement when archived">
-              <span title={`${post.metrics.replies} replies`}>
+              <span
+                title={`${post.metrics.replies} replies`}
+                aria-label={`${post.metrics.replies} replies`}
+              >
                 <Icon name="comment" size={13} />
                 {formatCompact(post.metrics.replies)}
               </span>
-              <span title={`${post.metrics.reposts} reposts`}>
+              <span
+                title={`${post.metrics.reposts} reposts`}
+                aria-label={`${post.metrics.reposts} reposts`}
+              >
                 <Icon name="repeat" size={13} />
                 {formatCompact(post.metrics.reposts)}
               </span>
-              <span title={`${post.metrics.likes} likes`}>
+              <span
+                title={`${post.metrics.likes} likes`}
+                aria-label={`${post.metrics.likes} likes`}
+              >
                 <Icon name="heart" size={13} />
                 {formatCompact(post.metrics.likes)}
               </span>
+              <span
+                title={`${post.metrics.bookmarks} bookmarks`}
+                aria-label={`${post.metrics.bookmarks} bookmarks`}
+              >
+                <Icon name="bookmark" size={13} />
+                {formatCompact(post.metrics.bookmarks)}
+              </span>
+              {post.metrics.views ? (
+                <span
+                  title={`${post.metrics.views} views`}
+                  aria-label={`${post.metrics.views} views`}
+                >
+                  <Icon name="eye" size={13} />
+                  {formatCompact(post.metrics.views)}
+                </span>
+              ) : null}
             </div>
           ) : null}
           <a
