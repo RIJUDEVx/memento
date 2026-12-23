@@ -19,6 +19,8 @@ export interface SyncProgressUpdate {
 export interface SyncSeed {
   ids: readonly string[];
   cursor: string | null;
+  /** True when the embedded first page already contained an active archived post. */
+  hadKnown?: boolean;
 }
 
 export interface SyncSourceOptions {
@@ -26,6 +28,12 @@ export interface SyncSourceOptions {
   query: QueryDescriptor;
   /** First page already embedded in the History HTML, so it need not be fetched again. */
   seed?: SyncSeed;
+  /**
+   * Active post IDs already archived for this source. When provided, pagination
+   * stops after the first page containing any of these IDs (quick sync) and
+   * returns `stoppedEarly: true, complete: false` so removals are never marked.
+   */
+  stopOnKnownIds?: ReadonlySet<string>;
   fetchPage: (request: SyncPageRequest) => Promise<PageFetchResult>;
   onPage?: (tweets: PostContent[]) => void | Promise<void>;
   onProgress?: (progress: SyncProgressUpdate) => void;
@@ -42,6 +50,7 @@ export interface SyncSourceResult {
   seenIds: string[];
   pages: number;
   complete: boolean;
+  stoppedEarly: boolean;
 }
 
 const DEFAULT_MAX_PAGES = 400;
@@ -82,6 +91,7 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     source,
     query,
     seed,
+    stopOnKnownIds,
     fetchPage,
     onPage,
     onProgress,
@@ -97,8 +107,13 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
   let cursor: string | null = seed ? seed.cursor : null;
   let pages = 0;
   let complete = Boolean(seed && cursor === null);
+  let stoppedEarly = false;
   let softError: string | null = null;
   let unreadableEntries = 0;
+
+  if (!complete && stopOnKnownIds && seed?.hadKnown) {
+    stoppedEarly = true;
+  }
 
   const cancelled = (): SyncSourceResult => ({
     ok: false,
@@ -107,6 +122,7 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     seenIds: [...seenIds],
     pages,
     complete: false,
+    stoppedEarly: false,
   });
   const failed = (status: number, error: string): SyncSourceResult => ({
     ok: false,
@@ -115,9 +131,10 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     seenIds: [...seenIds],
     pages,
     complete: false,
+    stoppedEarly: false,
   });
 
-  for (let page = 1; !complete && page <= maxPages; page += 1) {
+  for (let page = 1; !complete && !stoppedEarly && page <= maxPages; page += 1) {
     if (signal?.aborted) return cancelled();
     const cursorKey = cursor ?? "first";
     if (seenCursors.has(cursorKey)) {
@@ -156,10 +173,15 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     if (payloadError && !softError) softError = payloadError;
 
     pages += 1;
-    for (const id of parsed.unparsedTweetIds) seenIds.add(id);
+    let hitKnown = false;
+    for (const id of parsed.unparsedTweetIds) {
+      seenIds.add(id);
+      if (stopOnKnownIds?.has(id)) hitKnown = true;
+    }
     unreadableEntries += parsed.unparsedEntries;
     const fresh: PostContent[] = [];
     for (const tweet of parsed.tweets) {
+      if (stopOnKnownIds?.has(tweet.id)) hitKnown = true;
       if (seenIds.has(tweet.id)) continue;
       seenIds.add(tweet.id);
       fresh.push(tweet);
@@ -179,18 +201,41 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
       }
       return failed(0, "X returned a repeated History cursor");
     }
+    if (stopOnKnownIds && hitKnown) {
+      stoppedEarly = true;
+      break;
+    }
     cursor = parsed.cursor;
   }
 
-  if (complete && unreadableEntries > 0) {
+  if ((complete || stoppedEarly) && unreadableEntries > 0) {
     return failed(
       200,
       `X returned ${unreadableEntries} History ${unreadableEntries === 1 ? "entry" : "entries"} Memento could not read`,
     );
   }
-  if (complete && softError) return failed(200, softError);
+  if ((complete || stoppedEarly) && softError) return failed(200, softError);
   if (complete) {
-    return { ok: true, status: 200, error: null, seenIds: [...seenIds], pages, complete: true };
+    return {
+      ok: true,
+      status: 200,
+      error: null,
+      seenIds: [...seenIds],
+      pages,
+      complete: true,
+      stoppedEarly: false,
+    };
+  }
+  if (stoppedEarly) {
+    return {
+      ok: true,
+      status: 200,
+      error: null,
+      seenIds: [...seenIds],
+      pages,
+      complete: false,
+      stoppedEarly: true,
+    };
   }
   return {
     ok: false,
@@ -199,6 +244,7 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     seenIds: [...seenIds],
     pages,
     complete: false,
+    stoppedEarly: false,
   };
 }
 

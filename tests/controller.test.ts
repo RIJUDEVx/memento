@@ -232,7 +232,7 @@ describe("archive controller", () => {
     expect(store.getSnapshot().ready).toBe(true);
     expect(store.getSnapshot().posts.map((post) => post.id)).toEqual(["1", "9"]);
 
-    await controller.sync();
+    await controller.sync({ full: true });
     const state = store.getSnapshot();
     expect(state.posts.map((post) => post.id).sort()).toEqual(["1", "2", "3", "9"]);
     expect(state.posts.find((post) => post.id === "9")?.sources.bookmarks?.removedAt).toBe(5000);
@@ -246,6 +246,144 @@ describe("archive controller", () => {
     expect(state.progress.running).toBe(false);
     expect(state.toast).toMatchObject({ kind: "success" });
     expect(calls).toContain("markRemoved:bookmarks");
+    controller.dispose();
+  });
+
+  test("default sync stops at already-archived posts without marking removals and preserves complete", async () => {
+    const seed = {
+      posts: [archived(tweet("1", "existing")), archived(tweet("9", "older post"))],
+      meta: {
+        bookmarks: { lastAttemptAt: 1000, lastSuccessAt: 1000, complete: true, lastError: null },
+      },
+    };
+    const { backend, calls } = fakeBackend(seed);
+    const requested: (string | null)[] = [];
+    const bridge: SyncBridge = {
+      fetchPage: async (query: QueryDescriptor) => {
+        requested.push(query.variables.cursor as string | null);
+        if (query.variables.cursor === null) {
+          return { ok: true, payload: timelinePayload(["2", "1"], "c2") };
+        }
+        return { ok: true, payload: timelinePayload(["3"], null) };
+      },
+      fetchRoute: async () => ({ ok: true, queries: {}, payloads: [] }),
+    };
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: { bookmarks: bookmarkQuery },
+    });
+    const controller = createController({
+      store,
+      backend,
+      bridge,
+      now: () => 5000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+      autoSync: false,
+    });
+
+    await controller.init();
+    await controller.sync();
+    const state = store.getSnapshot();
+    expect(requested).toEqual([null]);
+    expect(state.posts.map((post) => post.id).sort()).toEqual(["1", "2", "9"]);
+    expect(calls.some((call) => call.startsWith("markRemoved"))).toBe(false);
+    expect(state.posts.find((post) => post.id === "9")?.sources.bookmarks?.removedAt).toBeNull();
+    expect(state.syncMeta?.bookmarks).toEqual({
+      lastAttemptAt: 5000,
+      lastSuccessAt: 5000,
+      complete: true,
+      lastError: null,
+    });
+    expect(state.toast?.message).toContain("Synced 1 new post");
+    controller.dispose();
+  });
+
+  test("quick sync keeps fetching past an all-new embedded first page", async () => {
+    const seed = { posts: [archived(tweet("1", "already saved"))] };
+    const { backend, calls } = fakeBackend(seed);
+    const requested: (string | null)[] = [];
+    const bridge: SyncBridge = {
+      fetchPage: async (query: QueryDescriptor) => {
+        requested.push(query.variables.cursor as string | null);
+        if (query.variables.cursor === "c2") {
+          return { ok: true, payload: timelinePayload(["3", "1"], "c3") };
+        }
+        return { ok: true, payload: timelinePayload(["old"], null) };
+      },
+      fetchRoute: async () => ({ ok: true, queries: {}, payloads: [] }),
+    };
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: { bookmarks: bookmarkQuery },
+    });
+    const controller = createController({
+      store,
+      backend,
+      bridge,
+      now: () => 6000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+      autoSync: false,
+    });
+
+    await controller.init();
+    await controller.ingestPayload(timelinePayload(["2"], "c2"));
+    await controller.sync();
+    expect(requested).toEqual(["c2"]);
+    expect(
+      store
+        .getSnapshot()
+        .posts.map((post) => post.id)
+        .sort(),
+    ).toEqual(["1", "2", "3"]);
+    expect(calls.some((call) => call.startsWith("markRemoved"))).toBe(false);
+    expect(store.getSnapshot().toast?.message).toContain("Synced 2 new posts");
+    controller.dispose();
+  });
+
+  test("quick sync skips GraphQL completely when the embedded first page already hit an active post", async () => {
+    const seed = {
+      posts: [archived(tweet("1", "already saved"))],
+      meta: {
+        bookmarks: { lastAttemptAt: 100, lastSuccessAt: 100, complete: false, lastError: "old" },
+      },
+    };
+    const { backend, calls } = fakeBackend(seed);
+    let pageCalls = 0;
+    const bridge: SyncBridge = {
+      fetchPage: async () => {
+        pageCalls += 1;
+        return { ok: true, payload: timelinePayload(["old"], null) };
+      },
+      fetchRoute: async () => ({ ok: true, queries: {}, payloads: [] }),
+    };
+    const store = createAppStore({
+      ...initialState("/i/history"),
+      queries: { bookmarks: bookmarkQuery },
+    });
+    const controller = createController({
+      store,
+      backend,
+      bridge,
+      now: () => 7000,
+      sleep: async () => {},
+      syncDelayMs: 0,
+      autoSync: false,
+    });
+
+    await controller.init();
+    await controller.ingestPayload(timelinePayload(["1"], "c2"));
+    await controller.sync();
+    expect(pageCalls).toBe(0);
+    expect(calls.some((call) => call.startsWith("markRemoved"))).toBe(false);
+    expect(store.getSnapshot().syncMeta?.bookmarks).toEqual({
+      lastAttemptAt: 7000,
+      lastSuccessAt: 7000,
+      complete: false,
+      lastError: null,
+    });
+    expect(store.getSnapshot().toast?.message).toContain("up to date");
     controller.dispose();
   });
 
@@ -277,7 +415,7 @@ describe("archive controller", () => {
     expect(store.getSnapshot().syncMeta?.bookmarks.complete).toBe(true);
 
     // A later complete sync re-reads X and can mark it removed.
-    await controller.sync();
+    await controller.sync({ full: true });
     const post8Later = store.getSnapshot().posts.find((post) => post.id === "8");
     expect(post8Later?.sources.bookmarks?.removedAt).toBe(9000);
     controller.dispose();
@@ -509,6 +647,70 @@ describe("archive controller", () => {
     expect(store.getSnapshot().categories).toEqual([]);
     expect(store.getSnapshot().query.category).toBe("all");
     expect(calls).toContain("deleteCategory:cat-id1");
+    controller.dispose();
+  });
+
+  test("media viewer opens, wraps, blocks selection movement, and closes cleanly", async () => {
+    const { backend } = fakeBackend({
+      posts: [archived(tweet("1", "First")), archived(tweet("2", "Second"))],
+    });
+    const store = createAppStore({ ...initialState("/i/history") });
+    const controller = createController({
+      store,
+      backend,
+      now: () => 100,
+      autoSync: false,
+    });
+    await controller.init();
+
+    // Empty list is ignored.
+    controller.openMediaViewer([], 0);
+    expect(store.getSnapshot().mediaViewer).toBeNull();
+
+    const items = [
+      {
+        id: "m1",
+        kind: "video" as const,
+        url: "https://pbs.twimg.com/media/1.jpg",
+        alt: "Demo video",
+        width: 1280,
+        height: 720,
+        videoUrl: "https://video.twimg.com/1.mp4",
+        durationMs: 8000,
+      },
+      {
+        id: "m2",
+        kind: "photo" as const,
+        url: "https://pbs.twimg.com/media/2.jpg",
+        alt: "Demo photo",
+        width: 1200,
+        height: 800,
+        videoUrl: null,
+        durationMs: null,
+      },
+    ];
+
+    controller.openMediaViewer(items, 99);
+    expect(store.getSnapshot().mediaViewer?.index).toBe(1);
+    expect(store.getSnapshot().mediaViewer?.items).toEqual(items);
+
+    // Stepping wraps around in both directions.
+    controller.setMediaViewerIndex(2);
+    expect(store.getSnapshot().mediaViewer?.index).toBe(0);
+    controller.setMediaViewerIndex(-1);
+    expect(store.getSnapshot().mediaViewer?.index).toBe(1);
+
+    // Feed selection does not move while the viewer is open.
+    controller.selectPost("2");
+    controller.moveSelection(1);
+    expect(store.getSnapshot().selectedPostId).toBe("2");
+
+    controller.closeMediaViewer();
+    expect(store.getSnapshot().mediaViewer).toBeNull();
+
+    // Selection resumes once closed (newest-first orders "2" before "1").
+    controller.moveSelection(1);
+    expect(store.getSnapshot().selectedPostId).toBe("1");
     controller.dispose();
   });
 

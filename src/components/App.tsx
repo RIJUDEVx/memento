@@ -1,9 +1,10 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 
-import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
+import { ControllerProvider, useAppSelector, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import CategoryDialog from "@/components/CategoryDialog";
 import Icon from "@/components/Icon";
+import MediaLightbox from "@/components/MediaLightbox";
 import PostList from "@/components/PostList";
 import Sidebar from "@/components/Sidebar";
 import Toast from "@/components/Toast";
@@ -12,7 +13,7 @@ import { derivePosts, facetCounts, selectDerived } from "@/lib/categorize";
 import type { ArchiveController } from "@/lib/controller";
 
 function SyncStrip() {
-  const { progress } = useAppState();
+  const progress = useAppSelector((state) => state.progress);
   if (!progress.running) return null;
   return (
     <div className="sync-strip" role="status" aria-live="polite">
@@ -32,7 +33,27 @@ function SyncStrip() {
 
 function Shell() {
   const controller = useController();
-  const state = useAppState();
+  const state = useAppSelector(
+    (s) => ({
+      ready: s.ready,
+      loadError: s.loadError,
+      posts: s.posts,
+      categories: s.categories,
+      query: s.query,
+      syncMeta: s.syncMeta,
+      progress: s.progress,
+      dialog: s.dialog,
+    }),
+    (a, b) =>
+      a.ready === b.ready &&
+      a.loadError === b.loadError &&
+      a.posts === b.posts &&
+      a.categories === b.categories &&
+      a.query === b.query &&
+      a.syncMeta === b.syncMeta &&
+      a.progress === b.progress &&
+      a.dialog === b.dialog,
+  );
   const [feedScrollElement, setFeedScrollElement] = useState<HTMLDivElement | null>(null);
   const [scrollAffordance, setScrollAffordance] = useState({ up: false, down: false });
   const feedKey = `${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`;
@@ -51,7 +72,9 @@ function Shell() {
         prevFeedKeyRef.current = feedKey;
         node.scrollTop = 0;
       }
+      let rafId = 0;
       const updateAffordance = () => {
+        rafId = 0;
         const next = {
           up: node.scrollTop > 600,
           down: node.scrollTop < node.scrollHeight - node.clientHeight - 600,
@@ -60,9 +83,18 @@ function Shell() {
           current.up === next.up && current.down === next.down ? current : next,
         );
       };
+      // Coalesce scroll-driven layout reads into rAF so we do not force
+      // synchronous layout right after virtualizer style writes.
+      const onScroll = () => {
+        if (rafId !== 0) return;
+        rafId = requestAnimationFrame(updateAffordance);
+      };
       updateAffordance();
-      node.addEventListener("scroll", updateAffordance, { passive: true });
-      return () => node.removeEventListener("scroll", updateAffordance);
+      node.addEventListener("scroll", onScroll, { passive: true });
+      return () => {
+        node.removeEventListener("scroll", onScroll);
+        if (rafId !== 0) cancelAnimationFrame(rafId);
+      };
     },
     [feedKey],
   );
@@ -75,12 +107,18 @@ function Shell() {
     const el = feedScrollElement;
     if (!el) return;
     // Virtualized heights settle over a few frames as end rows measure, so
-    // re-pin to the (growing) bottom until it stabilizes.
+    // re-pin until scrollHeight stabilizes (capped at 14 frames).
     let attempts = 0;
+    let stable = 0;
+    let lastHeight = -1;
     const pin = () => {
-      el.scrollTop = el.scrollHeight;
+      const height = el.scrollHeight;
+      el.scrollTop = height;
       attempts += 1;
-      if (attempts < 14) requestAnimationFrame(pin);
+      if (height === lastHeight) stable += 1;
+      else stable = 0;
+      lastHeight = height;
+      if (stable < 2 && attempts < 14) requestAnimationFrame(pin);
     };
     pin();
   };
@@ -129,7 +167,7 @@ function Shell() {
       />
       <div className="workspace">
         <div className="top-area">
-          <Toolbar facets={facets} visibleCount={visible.length} />
+          <Toolbar facets={facets} visible={visible} />
           <SyncStrip />
         </div>
         <div className="feed-scroll" ref={feedScrollCallback}>
@@ -173,6 +211,7 @@ function Shell() {
           dialog={state.dialog}
         />
       ) : null}
+      <MediaLightbox />
       <Toast />
     </div>
   );

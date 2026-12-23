@@ -28,11 +28,12 @@ export function installShortcuts(target: EventTarget, controller: ArchiveControl
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
       if (state.dialog) controller.closeCategoryDialog();
+      if (state.mediaViewer) controller.closeMediaViewer();
       window.dispatchEvent(new Event(FOCUS_SEARCH_EVENT));
       return;
     }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    if (state.dialog) return;
+    if (state.dialog || state.mediaViewer) return;
 
     if (typing) {
       if (event.key === "Escape" && focused instanceof HTMLElement) focused.blur();

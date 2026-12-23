@@ -1,10 +1,12 @@
-import { memo, type ReactNode, useCallback, useState } from "react";
+import { memo, type ReactNode, useCallback, useMemo, useState } from "react";
 
-import { useController } from "@/components/AppContext";
+import AnalyticsDialog from "@/components/AnalyticsDialog";
+import { useAppSelector, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
+import { jsonByteLength } from "@/lib/analytics";
 import { groupCategories, isPinnedCategory } from "@/lib/categorize";
-import { formatSyncedAt } from "@/lib/format";
+import { formatBytes, formatSyncedAt } from "@/lib/format";
 import { loadSettings, onSettingsChanged, saveSettings } from "@/lib/storage";
 import type { ArchiveQuery, Category, FacetCounts, SyncMeta, SyncProgress } from "@/lib/types";
 import {
@@ -129,7 +131,16 @@ function Sidebar({
   progress: SyncProgress;
 }) {
   const controller = useController();
+  const posts = useAppSelector((s) => s.posts);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
+  const estimatedBytes = useMemo(
+    () =>
+      jsonByteLength(posts) +
+      jsonByteLength(categories) +
+      (syncMeta ? jsonByteLength(syncMeta) : 0),
+    [posts, categories, syncMeta],
+  );
   const allActive = query.category === "all";
   const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
   const syncError = syncMeta?.bookmarks.lastError ?? null;
@@ -296,6 +307,16 @@ function Sidebar({
             <Icon name="clock" size={13} /> Not synced yet
           </p>
         )}
+        <button
+          type="button"
+          className="storage-trigger"
+          onClick={() => setAnalyticsOpen(true)}
+          title="View storage usage and archive analytics"
+        >
+          <Icon name="database" size={13} />
+          <span className="storage-trigger-label">Storage &amp; analytics</span>
+          <span className="nav-count">{formatBytes(estimatedBytes)}</span>
+        </button>
         <p className="shortcut-hint">
           <kbd>/</kbd> search <kbd>j</kbd>
           <kbd>k</kbd> move
@@ -307,6 +328,15 @@ function Sidebar({
           <Icon name="tick" size={12} /> Bookmarks only · stored on this device
         </p>
       </footer>
+      {analyticsOpen ? (
+        <AnalyticsDialog
+          open={analyticsOpen}
+          onOpenChange={setAnalyticsOpen}
+          posts={posts}
+          categories={categories}
+          syncMeta={syncMeta}
+        />
+      ) : null}
     </aside>
   );
 }

@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
     "check": "bun lint && bun fmt --check && bun run typecheck",
+    "mcp": "bun mcp/memento-mcp.ts",
+    "mcp:install": "bun mcp/install.ts",
     "prepare": "husky"
   },
   "dependencies": {

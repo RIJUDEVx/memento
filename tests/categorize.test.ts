@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   categoryMatches,
   derivePost,
+  derivePosts,
   facetCounts,
   groupCategories,
   isPinnedCategory,
@@ -128,6 +129,23 @@ describe("category rules", () => {
   test("ignores manual category ids that no longer exist", () => {
     const derived = derivePost(post({ manualCategories: ["deleted-id"] }), [category()]);
     expect(derived.categories).toEqual([]);
+  });
+
+  test("derivePosts reuses cached entries until the post or categories array changes", () => {
+    const cats = [category({ keywords: ["analytical"] })];
+    const p1 = post({ id: "1" });
+    const p2 = post({ id: "2", text: "Other note" });
+    const first = derivePosts([p1, p2], cats);
+    const updatedP2 = { ...p2, manualCategories: [cats[0].id] };
+    const second = derivePosts([p1, updatedP2], cats);
+    expect(second[0]).toBe(first[0]);
+    expect(second[1]).not.toBe(first[1]);
+    expect(second[1].categories).toEqual([cats[0].id]);
+
+    const nextCats = [...cats, category({ id: "cat-other", name: "Other", keywords: ["other"] })];
+    const third = derivePosts([p1, updatedP2], nextCats);
+    expect(third[0]).not.toBe(first[0]);
+    expect(third[1].categories.sort()).toEqual([cats[0].id, "cat-other"].sort());
   });
 });
 

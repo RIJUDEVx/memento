@@ -1,4 +1,5 @@
 export const HOST_TAG = "memento-ui";
+export const TOGGLE_TAG = "memento-toggle";
 const EARLY_STYLE_ID = "memento-early-style";
 
 export function isHistoryPath(pathname = location.pathname): boolean {
@@ -22,7 +23,7 @@ export function injectEarlyHostStyles(): void {
       min-height: 100% !important;
       overflow: hidden !important;
     }
-    body > *:not(${HOST_TAG}) {
+    body > *:not(${HOST_TAG}):not(${TOGGLE_TAG}) {
       display: none !important;
     }
     ${HOST_TAG} {

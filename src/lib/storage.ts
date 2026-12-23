@@ -19,9 +19,14 @@ export const SETTINGS_KEY = "memento:settings";
 export interface AppSettings {
   enabled: boolean;
   collapsedGroups: string[];
+  agentAccess: boolean;
 }
 
-export const DEFAULT_SETTINGS: AppSettings = { enabled: true, collapsedGroups: [] };
+export const DEFAULT_SETTINGS: AppSettings = {
+  enabled: true,
+  collapsedGroups: [],
+  agentAccess: false,
+};
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value)
@@ -118,7 +123,60 @@ export function coerceSettings(value: unknown): AppSettings {
   return {
     enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled,
     collapsedGroups,
+    agentAccess: typeof raw.agentAccess === "boolean" ? raw.agentAccess : false,
   };
+}
+
+export interface BrowserStorageStats {
+  usageBytes: number | null;
+  quotaBytes: number | null;
+  localStorageBytes: number | null;
+}
+
+export interface StorageStatsRequest {
+  type: "storage:stats";
+}
+
+export function isStorageStatsRequest(value: unknown): value is StorageStatsRequest {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    (value as Record<string, unknown>).type === "storage:stats"
+  );
+}
+
+/** Query actual extension-origin storage usage/quota (must run in background or extension page). */
+export async function readBrowserStorageStats(): Promise<BrowserStorageStats> {
+  let usageBytes: number | null = null;
+  let quotaBytes: number | null = null;
+  let localStorageBytes: number | null = null;
+  try {
+    const estimate = await navigator.storage?.estimate?.();
+    if (estimate) {
+      usageBytes = typeof estimate.usage === "number" ? estimate.usage : null;
+      quotaBytes = typeof estimate.quota === "number" ? estimate.quota : null;
+    }
+  } catch {
+    // StorageManager estimate unavailable.
+  }
+  try {
+    if (
+      typeof chrome !== "undefined" &&
+      typeof chrome.storage?.local?.getBytesInUse === "function"
+    ) {
+      localStorageBytes = await new Promise<number>((resolve, reject) => {
+        chrome.storage.local.getBytesInUse(null, (bytes) => {
+          const err = chrome.runtime?.lastError;
+          if (err) reject(new Error(err.message));
+          else resolve(bytes);
+        });
+      });
+    }
+  } catch {
+    // getBytesInUse unavailable in this runtime.
+  }
+  return { usageBytes, quotaBytes, localStorageBytes };
 }
 
 export async function loadSettings(): Promise<AppSettings> {

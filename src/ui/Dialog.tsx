@@ -36,15 +36,16 @@ export function GlassDialogContent({
   className,
   ...props
 }: WithStringClass<ComponentProps<typeof DialogContent>> & {
-  size?: "md" | "lg";
+  size?: "md" | "lg" | "viewer";
   placement?: "center" | "top";
 }) {
+  const variant = size === "viewer" ? "viewer" : "card";
   return (
     <>
-      <DialogBackdrop className="ui-dialog-backdrop" />
+      <DialogBackdrop className="ui-dialog-backdrop" data-variant={variant} />
       <DialogContent
         {...props}
-        className={cx("glass-overlay ui-dialog", className)}
+        className={cx(variant === "viewer" ? "ui-dialog" : "glass-overlay ui-dialog", className)}
         data-size={size}
         data-placement={placement}
       />

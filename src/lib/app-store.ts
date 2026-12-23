@@ -3,6 +3,7 @@ import {
   type Category,
   DEFAULT_QUERY,
   IDLE_SYNC_PROGRESS,
+  type MediaItem,
   type Post,
   type QueryDescriptor,
   type SourceId,
@@ -13,6 +14,11 @@ import {
 export interface CategoryDialogState {
   editing: Category | null;
   attachToPostId: string | null;
+}
+
+export interface MediaViewerState {
+  items: MediaItem[];
+  index: number;
 }
 
 export interface ToastState {
@@ -32,6 +38,7 @@ export interface AppState {
   query: ArchiveQuery;
   selectedPostId: string | null;
   dialog: CategoryDialogState | null;
+  mediaViewer: MediaViewerState | null;
   toast: ToastState | null;
 }
 
@@ -51,6 +58,7 @@ export function initialState(_pathname = "/i/history"): AppState {
     query: initialQueryForPath(_pathname),
     selectedPostId: null,
     dialog: null,
+    mediaViewer: null,
     toast: null,
   };
 }

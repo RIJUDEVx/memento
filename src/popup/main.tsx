@@ -9,6 +9,7 @@ import "@/styles/popup.css";
 
 function Popup() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [agentAccess, setAgentAccess] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const rootRef = useCallback((node: HTMLDivElement | null) => {
@@ -16,16 +17,20 @@ function Popup() {
     let alive = true;
     loadSettings()
       .then((settings) => {
-        if (alive) setEnabled(settings.enabled);
+        if (!alive) return;
+        setEnabled(settings.enabled);
+        setAgentAccess(settings.agentAccess);
       })
       .catch(() => {
-        if (alive) {
-          setEnabled(true);
-          setError("Could not read settings. Memento is treated as on.");
-        }
+        if (!alive) return;
+        setEnabled(true);
+        setAgentAccess(false);
+        setError("Could not read settings. Memento is treated as on.");
       });
     const stop = onSettingsChanged((settings) => {
-      if (alive) setEnabled(settings.enabled);
+      if (!alive) return;
+      setEnabled(settings.enabled);
+      setAgentAccess(settings.agentAccess);
     });
     return () => {
       alive = false;
@@ -38,12 +43,41 @@ function Popup() {
     setEnabled(next);
     setError(null);
     try {
-      const current = await loadSettings().catch(() => ({ enabled: !next, collapsedGroups: [] }));
+      const current = await loadSettings().catch(() => ({
+        enabled: !next,
+        collapsedGroups: [],
+        agentAccess: agentAccess ?? false,
+      }));
       await saveSettings({ ...current, enabled: next });
     } catch {
       setEnabled(previous);
       setError("Could not save. Your setting was not changed.");
     }
+  };
+
+  const toggleAgentAccess = async (next: boolean) => {
+    const previous = agentAccess;
+    setAgentAccess(next);
+    setError(null);
+    try {
+      const current = await loadSettings().catch(() => ({
+        enabled: enabled ?? true,
+        collapsedGroups: [],
+        agentAccess: !next,
+      }));
+      await saveSettings({ ...current, agentAccess: next });
+    } catch {
+      setAgentAccess(previous);
+      setError("Could not save agent access setting.");
+    }
+  };
+
+  const openAgentConsole = () => {
+    const url =
+      typeof chrome !== "undefined" && chrome.runtime?.getURL
+        ? chrome.runtime.getURL("agent.html")
+        : "agent.html";
+    window.open(url, "_blank", "noopener,noreferrer");
   };
 
   return (
@@ -76,6 +110,26 @@ function Popup() {
         />
       </label>
 
+      <label className="popup-toggle popup-toggle-spaced">
+        <span>
+          <strong>Agent access (MCP)</strong>
+          <small>
+            {agentAccess === null
+              ? "Loading…"
+              : agentAccess
+                ? "On — local native bridge enabled"
+                : "Off — no native host connection"}
+          </small>
+        </span>
+        <input
+          type="checkbox"
+          checked={agentAccess ?? false}
+          disabled={agentAccess === null}
+          onChange={(event) => void toggleAgentAccess(event.target.checked)}
+          aria-label="Enable Agent access"
+        />
+      </label>
+
       {error ? (
         <p className="popup-error" role="alert">
           {error}
@@ -88,6 +142,9 @@ function Popup() {
         onClick={() => window.open("https://x.com/i/history", "_blank", "noopener,noreferrer")}
       >
         Open Bookmarks
+      </button>
+      <button type="button" className="popup-link" onClick={openAgentConsole}>
+        Open Agent console
       </button>
       <p className="popup-note">Local only. Bookmarks sync hourly; Likes are never fetched.</p>
     </div>

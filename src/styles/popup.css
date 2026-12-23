@@ -134,6 +134,29 @@
   background: light-dark(#4b4bc4, #b6b2ff);
 }
 
+.popup-toggle-spaced {
+  margin-top: 8px;
+}
+
+.popup-link {
+  width: 100%;
+  margin-top: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: light-dark(#5f5f59, #a8a8a0);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.popup-link:hover {
+  background: light-dark(#efefea, #252523);
+  color: light-dark(#1b1b19, #f0f0eb);
+}
+
 .popup-note {
   margin: 10px 0 0;
   color: light-dark(#87877f, #7d7d76);

@@ -1,13 +1,77 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback, useRef } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
-import { useAppState, useController } from "@/components/AppContext";
+import { useAppSelector, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
 import PostCard from "@/components/PostCard";
 import { hasActiveFilters } from "@/lib/app-store";
 import type { DerivedPost } from "@/lib/categorize";
-import type { Category } from "@/lib/types";
+import type { Category, MediaItem } from "@/lib/types";
+
+function EmptyArchiveState() {
+  const controller = useController();
+  const progress = useAppSelector((state) => state.progress);
+  return (
+    <div className="empty-state empty-hero">
+      <BrandMark size={52} />
+      <h2>{progress.running ? "Reading your Bookmarks…" : "Your X Bookmarks, kept."}</h2>
+      <p>
+        Memento archives your Bookmarks on this device. If a post disappears from X, you can still
+        read it here, and sort it into categories you can filter in one click.
+      </p>
+      {progress.running ? (
+        <div className="empty-progress">
+          <span className="spinner" aria-hidden="true" />
+          <span>
+            {progress.message ?? "Syncing…"}
+            {progress.page > 0 ? ` · page ${progress.page} · ${progress.found} found` : ""}
+          </span>
+        </div>
+      ) : controller.canSync ? (
+        <div className="empty-actions">
+          <button type="button" className="btn btn-primary" onClick={() => void controller.sync()}>
+            <Icon name="refresh" size={15} /> Sync Bookmarks
+          </button>
+          <span className="empty-note">Already signed in on x.com, nothing else to set up.</span>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function EmptyFilteredState() {
+  const controller = useController();
+  const query = useAppSelector((state) => state.query);
+  const filtered = hasActiveFilters(query);
+  return (
+    <div className="empty-state">
+      <Icon name="search" size={30} />
+      <h2>{filtered ? "No posts match" : "Nothing in this view yet"}</h2>
+      <p>
+        {filtered
+          ? "Try a shorter search, or clear the filters to see the rest of your archive."
+          : "Posts that match this view will appear here."}
+      </p>
+      {filtered ? (
+        <div className="empty-actions">
+          <button type="button" className="btn" onClick={() => controller.clearFilters()}>
+            Clear filters
+          </button>
+          {query.category !== "all" ? (
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => controller.setQuery({ category: "all" })}
+            >
+              Show all categories
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 export default function PostList({
   visible,
@@ -20,27 +84,43 @@ export default function PostList({
   scrollElement: HTMLDivElement | null;
   resetKey?: string;
 }) {
-  const controller = useController();
-  const state = useAppState();
+  const hasPosts = useAppSelector((state) => state.posts.length > 0);
+  const selectedPostId = useAppSelector((state) => state.selectedPostId);
+
+  const categoriesById = useMemo(
+    () => new Map(categories.map((category) => [category.id, category])),
+    [categories],
+  );
+
+  const cardWidth = useMemo(() => {
+    const scrollerWidth = scrollElement?.clientWidth ?? 1024;
+    const feedPadding = scrollerWidth <= 900 ? 28 : 48;
+    return Math.max(240, Math.min(860, scrollerWidth - feedPadding) - 38);
+  }, [scrollElement]);
 
   const virtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollElement,
-    estimateSize: (index) => estimatePostHeight(visible[index].post),
-    overscan: 6,
+    estimateSize: (index) => estimatePostHeight(visible[index].post, cardWidth),
+    overscan: 3,
+    useFlushSync: false,
+    directDomUpdates: true,
     getItemKey: (index) => visible[index].post.id,
   });
 
   const prevResetKeyRef = useRef(resetKey);
-  const selectedIndex = state.selectedPostId
-    ? visible.findIndex((item) => item.post.id === state.selectedPostId)
-    : -1;
+  const selectedIndex = useMemo(
+    () => (selectedPostId ? visible.findIndex((item) => item.post.id === selectedPostId) : -1),
+    [selectedPostId, visible],
+  );
 
   // Callback-ref identity changes when the selection changes, so React re-runs
-  // it after render; use that moment to bring the selected row into view.
+  // it after render; attach the virtualizer containerRef for direct DOM
+  // sizing/positioning and bring the selected row into view.
   const innerRef = useCallback(
     (node: HTMLUListElement | null) => {
       if (!node) return;
+      virtualizer.containerRef(node);
       if (resetKey !== undefined && prevResetKeyRef.current !== resetKey) {
         prevResetKeyRef.current = resetKey;
         if (scrollElement) scrollElement.scrollTop = 0;
@@ -64,79 +144,16 @@ export default function PostList({
     [selectedIndex, scrollElement, virtualizer, resetKey],
   );
 
-  if (state.posts.length === 0) {
-    return (
-      <div className="empty-state empty-hero">
-        <BrandMark size={52} />
-        <h2>{state.progress.running ? "Reading your Bookmarks…" : "Your X Bookmarks, kept."}</h2>
-        <p>
-          Memento archives your Bookmarks on this device. If a post disappears from X, you can still
-          read it here, and sort it into categories you can filter in one click.
-        </p>
-        {state.progress.running ? (
-          <div className="empty-progress">
-            <span className="spinner" aria-hidden="true" />
-            <span>
-              {state.progress.message ?? "Syncing…"}
-              {state.progress.page > 0
-                ? ` · page ${state.progress.page} · ${state.progress.found} found`
-                : ""}
-            </span>
-          </div>
-        ) : controller.canSync ? (
-          <div className="empty-actions">
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void controller.sync()}
-            >
-              <Icon name="refresh" size={15} /> Sync Bookmarks
-            </button>
-            <span className="empty-note">Already signed in on x.com, nothing else to set up.</span>
-          </div>
-        ) : null}
-      </div>
-    );
+  if (!hasPosts) {
+    return <EmptyArchiveState />;
   }
 
   if (visible.length === 0) {
-    const filtered = hasActiveFilters(state.query);
-    return (
-      <div className="empty-state">
-        <Icon name="search" size={30} />
-        <h2>{filtered ? "No posts match" : "Nothing in this view yet"}</h2>
-        <p>
-          {filtered
-            ? "Try a shorter search, or clear the filters to see the rest of your archive."
-            : "Posts that match this view will appear here."}
-        </p>
-        {filtered ? (
-          <div className="empty-actions">
-            <button type="button" className="btn" onClick={() => controller.clearFilters()}>
-              Clear filters
-            </button>
-            {state.query.category !== "all" ? (
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => controller.setQuery({ category: "all" })}
-              >
-                Show all categories
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
-    );
+    return <EmptyFilteredState />;
   }
 
   return (
-    <ul
-      ref={innerRef}
-      className="feed feed-virtual"
-      aria-label="Archived bookmarks"
-      style={{ height: virtualizer.getTotalSize() }}
-    >
+    <ul ref={innerRef} className="feed feed-virtual" aria-label="Archived bookmarks">
       {virtualizer.getVirtualItems().map((virtualRow) => {
         const derived = visible[virtualRow.index];
         return (
@@ -145,12 +162,12 @@ export default function PostList({
             ref={virtualizer.measureElement}
             data-index={virtualRow.index}
             className="feed-row"
-            style={{ transform: `translateY(${virtualRow.start}px)` }}
           >
             <PostCard
               derived={derived}
               categories={categories}
-              selected={state.selectedPostId === derived.post.id}
+              categoriesById={categoriesById}
+              selected={selectedPostId === derived.post.id}
             />
           </li>
         );
@@ -159,21 +176,58 @@ export default function PostList({
   );
 }
 
-function estimatePostHeight(post: DerivedPost["post"]): number {
-  const text = post.text;
-  const lines = text
-    ? text.split("\n").reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / 88)), 0)
-    : 0;
-  // Most cards mount collapsed (6-line clamp), so cap the estimate there;
-  // expanded cards re-measure to their real height when opened.
-  let height = 118 + Math.min(lines, 8) * 22;
-  if (post.quoted) {
-    const qLines = Math.max(1, Math.ceil((post.quoted.text.length || 1) / 92));
-    height += 74 + qLines * 20;
-    if (post.quoted.media.length > 0) height += 120;
+function estimateMediaHeight(media: readonly MediaItem[], width: number, compact: boolean): number {
+  if (media.length === 0) return 0;
+  const gridWidth = compact ? Math.min(380, width) : width;
+  if (media.length === 1) {
+    const item = media[0];
+    const ratio =
+      item.width && item.height && item.width > 0 && item.height > 0
+        ? Math.min(16 / 9, Math.max(4 / 5, item.width / item.height))
+        : 16 / 9;
+    return Math.min(compact ? 260 : 360, gridWidth / ratio);
   }
-  if (post.media.length === 1) height += 270;
-  else if (post.media.length > 1) height += 190;
-  if (post.links.length > 0) height += 34;
-  return Math.min(920, Math.max(190, height + 12));
+  const colWidth = (gridWidth - 6) / 2;
+  if (media.length === 2) return colWidth * (5 / 4);
+  return colWidth * (10 / 16) * 2 + 6;
+}
+
+function estimateLines(text: string, charsPerLine: number): number {
+  if (!text) return 0;
+  let lines = 0;
+  let start = 0;
+  while (start <= text.length) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    lines += Math.max(1, Math.ceil((end - start) / charsPerLine));
+    if (newline === -1) break;
+    start = newline + 1;
+  }
+  return lines;
+}
+
+function estimatePostHeight(post: DerivedPost["post"], cardWidth: number): number {
+  // Base chrome: card padding/border (32) + head (38) + gaps (22) + footer (26) + row bottom pad (12).
+  let height = 130;
+  const charsPerLine = Math.max(36, Math.floor(cardWidth / 7.6));
+  if (post.text) {
+    const lines = estimateLines(post.text, charsPerLine);
+    const clamped = Math.min(lines, 6);
+    height += 11 + clamped * 22.5;
+    if (post.text.length > 280 || lines > 6) height += 24;
+  }
+  if (post.quoted) {
+    const qWidth = Math.max(200, cardWidth - 26);
+    const qLines = estimateLines(post.quoted.text, Math.max(32, Math.floor(qWidth / 7.0)));
+    height += 11 + 52 + Math.min(qLines, 4) * 19.5;
+    if (post.quoted.text.length > 180 || qLines > 4) height += 22;
+    if (post.quoted.media.length > 0) {
+      height += 8 + estimateMediaHeight(post.quoted.media, qWidth, true);
+    }
+  }
+  if (post.media.length > 0) {
+    height += 11 + estimateMediaHeight(post.media, cardWidth, false);
+  }
+  if (post.links.length > 0) height += 39;
+  return Math.round(Math.max(160, height));
 }

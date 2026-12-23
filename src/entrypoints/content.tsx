@@ -16,6 +16,7 @@ import {
 import { createBridgeClient } from "@/lib/bridge-client";
 import { type ArchiveBackend, createController } from "@/lib/controller";
 import { injectEarlyHostStyles, isHistoryPath, removeEarlyHostStyles } from "@/lib/host";
+import { createHostToggle } from "@/lib/host-toggle";
 import { installShortcuts } from "@/lib/shortcuts";
 import {
   loadCategories,
@@ -41,6 +42,10 @@ export default defineContentScript({
   main(ctx) {
     let routeActive = isHistoryPath();
     let enabled = true;
+    // Per-tab view switch: lets this tab peek at X's native History page
+    // without changing the global enabled setting controlled by the popup.
+    let tabShowsX = false;
+    let disposed = false;
     if (routeActive) injectEarlyHostStyles();
 
     const bridge = createBridgeClient();
@@ -154,20 +159,152 @@ export default defineContentScript({
       return initStarted;
     };
 
-    const setHostVisible = (visible: boolean) => {
-      if (!ui) return;
-      if (!visible) {
-        // WXT's shadow host rule keeps the element laid out even when an inline
-        // `display: none` is set, so detach it while another X page is active.
-        detachWindowShortcuts?.();
-        detachWindowShortcuts = null;
-        hostObserver?.disconnect();
-        ui.shadowHost.remove();
+    let transitionTimer: ReturnType<typeof setTimeout> | null = null;
+    let hostShown = false;
+    let hostTransitionRaf = 0;
+    const TRANSITION_MS = 180;
+
+    const clearHostTransition = () => {
+      if (transitionTimer) {
+        clearTimeout(transitionTimer);
+        transitionTimer = null;
+      }
+      if (hostTransitionRaf) {
+        cancelAnimationFrame(hostTransitionRaf);
+        hostTransitionRaf = 0;
+      }
+    };
+
+    const reducedMotion = () =>
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const applyContainerBaseStyles = (container: HTMLElement) => {
+      container.style.position = "fixed";
+      container.style.inset = "0";
+      container.style.width = "100vw";
+      container.style.height = "100vh";
+      container.style.zIndex = "2147483645";
+      container.style.display = "block";
+    };
+
+    const hostToggle = createHostToggle({
+      onToggle: () => {
+        tabShowsX = !tabShowsX;
+        syncRoute(true);
+      },
+    });
+
+    const syncToggle = () => {
+      if (!routeActive || !enabled || appStore.getSnapshot().mediaViewer !== null) {
+        hostToggle.setState(false, false);
         return;
       }
-      if (!document.body.contains(ui.shadowHost)) document.body.prepend(ui.shadowHost);
+      void waitForParsedDocument().then(() => {
+        if (!disposed && routeActive && enabled && appStore.getSnapshot().mediaViewer === null) {
+          hostToggle.setState(true, !tabShowsX);
+        }
+      });
+    };
+
+    let lastViewerOpen = appStore.getSnapshot().mediaViewer !== null;
+    const stopViewer = appStore.subscribe(() => {
+      const viewerOpen = appStore.getSnapshot().mediaViewer !== null;
+      if (viewerOpen === lastViewerOpen) return;
+      lastViewerOpen = viewerOpen;
+      syncToggle();
+    });
+
+    const setHostVisible = (
+      visible: boolean,
+      options: { detach?: boolean; animate?: boolean } = {},
+    ) => {
+      if (!ui) return;
+      const host = ui.shadowHost;
+      // Style uiContainer inside the shadow root rather than shadowHost, because
+      // WXT's shadow reset applies `:host { all: initial !important }`, which
+      // would override normal inline opacity/visibility/transform on the host.
+      const layer = ui.uiContainer;
+      clearHostTransition();
+      const shouldAnimate = Boolean(options.animate) && !reducedMotion();
+
+      if (!visible) {
+        detachWindowShortcuts?.();
+        detachWindowShortcuts = null;
+        if (options.detach) {
+          hostShown = false;
+          hostObserver?.disconnect();
+          host.remove();
+          return;
+        }
+        // Keep the overlay mounted while peeking at X on /i/history so scroll
+        // position, decoded images, and virtualizer measurements survive intact.
+        if (!document.body.contains(host)) document.body.prepend(host);
+        applyContainerBaseStyles(layer);
+        layer.style.pointerEvents = "none";
+        if (!shouldAnimate || !hostShown) {
+          hostShown = false;
+          layer.style.transition = "";
+          layer.style.opacity = "0";
+          layer.style.transform = "none";
+          layer.style.visibility = "hidden";
+          return;
+        }
+        hostShown = false;
+        layer.style.visibility = "visible";
+        layer.style.opacity = "1";
+        layer.style.transform = "translate3d(0, 0, 0)";
+        layer.style.transition = `opacity ${TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), transform ${TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        hostTransitionRaf = requestAnimationFrame(() => {
+          hostTransitionRaf = 0;
+          layer.style.opacity = "0";
+          layer.style.transform = "translate3d(0, 8px, 0)";
+        });
+        transitionTimer = setTimeout(() => {
+          transitionTimer = null;
+          if (hostShown) return;
+          layer.style.visibility = "hidden";
+          layer.style.transform = "none";
+          layer.style.transition = "";
+        }, TRANSITION_MS + 30);
+        return;
+      }
+
+      if (!document.body.contains(host)) document.body.prepend(host);
+      applyContainerBaseStyles(layer);
       hostObserver?.observe(document, { childList: true });
       if (!detachWindowShortcuts) detachWindowShortcuts = installShortcuts(window, controller);
+      layer.style.pointerEvents = "auto";
+      layer.style.visibility = "visible";
+
+      if (!shouldAnimate || hostShown) {
+        hostShown = true;
+        layer.style.transition = "";
+        layer.style.opacity = "1";
+        layer.style.transform = "none";
+        injectEarlyHostStyles();
+        return;
+      }
+
+      hostShown = true;
+      layer.style.transition = "";
+      layer.style.opacity = "0";
+      layer.style.transform = "translate3d(0, 8px, 0)";
+      hostTransitionRaf = requestAnimationFrame(() => {
+        hostTransitionRaf = 0;
+        layer.style.transition = `opacity ${TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1), transform ${TRANSITION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+        layer.style.opacity = "1";
+        layer.style.transform = "translate3d(0, 0, 0)";
+      });
+      transitionTimer = setTimeout(() => {
+        transitionTimer = null;
+        if (!hostShown) return;
+        // Clear transform after the transition so position:fixed dialogs and
+        // popovers stay anchored to the viewport rather than this layer.
+        layer.style.transform = "none";
+        layer.style.transition = "";
+        if (routeActive && enabled && !tabShowsX) injectEarlyHostStyles();
+      }, TRANSITION_MS + 30);
     };
 
     const mount = async () => {
@@ -175,7 +312,7 @@ export default defineContentScript({
       mounting = true;
       try {
         await waitForParsedDocument();
-        if (!enabled || !routeActive) return;
+        if (!enabled || !routeActive || tabShowsX) return;
         void startArchive();
         if (!ui) {
           ui = await createShadowRootUi<{ root: Root; dispose: () => void }>(ctx, {
@@ -209,43 +346,51 @@ export default defineContentScript({
             },
           });
           hostObserver = new MutationObserver(() => {
-            if (
-              mounted &&
-              enabled &&
-              routeActive &&
-              ui &&
-              document.body &&
-              !document.body.contains(ui.shadowHost)
-            ) {
+            if (!routeActive || !enabled || !document.body) return;
+            if (mounted && ui && !document.body.contains(ui.shadowHost)) {
               document.body.prepend(ui.shadowHost);
             }
+            hostToggle.ensureAttached();
           });
           if (routeActive && enabled) hostObserver.observe(document, { childList: true });
         }
         ui.mount();
         mounted = true;
-        setHostVisible(routeActive && enabled);
+        setHostVisible(routeActive && enabled && !tabShowsX, { animate: false });
+        syncToggle();
       } finally {
         mounting = false;
       }
     };
 
-    const syncRoute = () => {
+    const syncRoute = (animate = false) => {
       routeActive = isHistoryPath();
-      if (!enabled || !routeActive) {
+      if (!routeActive || !enabled) {
+        controller.closeMediaViewer();
         removeEarlyHostStyles();
-        setHostVisible(false);
+        setHostVisible(false, { detach: true });
+        syncToggle();
+        return;
+      }
+      if (tabShowsX) {
+        controller.closeMediaViewer();
+        removeEarlyHostStyles();
+        setHostVisible(false, { detach: false, animate });
+        syncToggle();
+        return;
+      }
+      syncToggle();
+      if (!animate) injectEarlyHostStyles();
+      if (mounted) {
+        setHostVisible(true, { animate });
         return;
       }
       injectEarlyHostStyles();
-      if (mounted) {
-        setHostVisible(true);
-        return;
-      }
       void mount();
     };
 
     const stopSettings = onSettingsChanged((settings) => {
+      if (!enabled && settings.enabled) tabShowsX = false;
       enabled = settings.enabled;
       syncRoute();
     });
@@ -261,6 +406,8 @@ export default defineContentScript({
     syncRoute();
 
     ctx.onInvalidated(() => {
+      disposed = true;
+      clearHostTransition();
       hostObserver?.disconnect();
       hostObserver = null;
       mounted = false;
@@ -271,6 +418,8 @@ export default defineContentScript({
       stopBridge();
       stopStorage();
       stopSettings();
+      stopViewer();
+      hostToggle.dispose();
       bridge.dispose();
       controller.dispose();
       tabChannel?.removeEventListener("message", onChannelMessage);

@@ -17,6 +17,7 @@ import {
   type CategoryColor,
   EMPTY_SYNC_META,
   IDLE_SYNC_PROGRESS,
+  type MediaItem,
   type Post,
   type PostContent,
   type QueryDescriptor,
@@ -72,11 +73,16 @@ export interface ControllerOptions {
   onPostsChanged?: () => void;
 }
 
+export interface SyncOptions {
+  /** Walk every page and detect removed bookmarks instead of stopping at known posts. */
+  full?: boolean;
+}
+
 export interface ArchiveController {
   readonly store: AppStore;
   readonly canSync: boolean;
   init(): Promise<void>;
-  sync(): Promise<void>;
+  sync(options?: SyncOptions): Promise<void>;
   cancelSync(): void;
   setQuery(patch: Partial<ArchiveQuery>): void;
   clearFilters(): void;
@@ -87,6 +93,9 @@ export interface ArchiveController {
   copyLink(url: string): Promise<void>;
   openCategoryDialog(category?: Category | null, attachToPostId?: string | null): void;
   closeCategoryDialog(): void;
+  openMediaViewer(items: readonly MediaItem[], index?: number): void;
+  setMediaViewerIndex(index: number): void;
+  closeMediaViewer(): void;
   saveCategory(input: CategoryInput): Promise<void>;
   deleteCategory(id: string): Promise<void>;
   togglePostCategory(postId: string, categoryId: string, assigned: boolean): Promise<void>;
@@ -125,7 +134,12 @@ export function createController(options: ControllerOptions): ArchiveController 
   let toastSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  const embeddedSeeds: Partial<Record<SourceId, { ids: string[]; cursor: string | null }>> = {};
+  const embeddedSeeds: Partial<
+    Record<
+      SourceId,
+      { ids: string[]; cursor: string | null; hadKnown: boolean; freshIds: string[] }
+    >
+  > = {};
   let visibleCache: {
     posts: readonly Post[];
     categories: readonly Category[];
@@ -167,14 +181,37 @@ export function createController(options: ControllerOptions): ArchiveController 
     if (!parsed.recognized) return;
     const existing = embeddedSeeds[source];
     const ids = new Set(existing?.ids ?? []);
-    for (const tweet of parsed.tweets) ids.add(tweet.id);
-    for (const id of parsed.unparsedTweetIds) ids.add(id);
+    const freshIds = new Set(existing?.freshIds ?? []);
+    const activeKnown = new Set(
+      store
+        .getSnapshot()
+        .posts.filter((post) => {
+          const sourceState = post.sources[source];
+          return sourceState && sourceState.removedAt === null;
+        })
+        .map((post) => post.id),
+    );
+    let hadKnown = existing?.hadKnown ?? false;
+    for (const tweet of parsed.tweets) {
+      ids.add(tweet.id);
+      if (activeKnown.has(tweet.id)) {
+        if (!freshIds.has(tweet.id)) hadKnown = true;
+      } else {
+        freshIds.add(tweet.id);
+      }
+    }
+    for (const id of parsed.unparsedTweetIds) {
+      ids.add(id);
+      if (activeKnown.has(id) && !freshIds.has(id)) hadKnown = true;
+    }
     if (parsed.unparsedEntries > 0 || graphqlErrors(payload) !== null) {
       delete embeddedSeeds[source];
     } else {
       embeddedSeeds[source] = {
         ids: [...ids],
         cursor: parsed.cursor ?? existing?.cursor ?? null,
+        hadKnown,
+        freshIds: [...freshIds],
       };
     }
     if (parsed.tweets.length === 0) return;
@@ -204,8 +241,8 @@ export function createController(options: ControllerOptions): ArchiveController 
       const meta = state.syncMeta?.[source];
       return (
         !meta ||
-        !meta.complete ||
         meta.lastSuccessAt === null ||
+        Boolean(meta.lastError) ||
         stamp - meta.lastSuccessAt > autoSyncStaleMs
       );
     });
@@ -232,17 +269,26 @@ export function createController(options: ControllerOptions): ArchiveController 
     }
   };
 
-  const sync = async (): Promise<void> => {
+  const sync = async (syncOptions: SyncOptions = {}): Promise<void> => {
     const initial = store.getSnapshot();
     if (initial.progress.running || !bridge || disposed) return;
     const signal = { aborted: false };
     syncSignal = signal;
     const errors: string[] = [];
     let syncedAny = false;
+    let completedFull = false;
+    let newPostsCount = 0;
     let cancelled = false;
+    const requestedFull = Boolean(syncOptions.full);
 
     store.update({
-      progress: { running: true, source: null, page: 0, found: 0, message: "Starting sync…" },
+      progress: {
+        running: true,
+        source: null,
+        page: 0,
+        found: 0,
+        message: requestedFull ? "Starting full sync…" : "Checking for new bookmarks…",
+      },
     });
 
     try {
@@ -253,8 +299,22 @@ export function createController(options: ControllerOptions): ArchiveController 
         }
         const label = "Bookmarks";
         let attemptAt: number | null = null;
+        const previousComplete = sourceStateFromStore(source).complete;
+        const snapshotPosts = store.getSnapshot().posts;
+        const knownActive = new Set<string>();
+        for (const post of snapshotPosts) {
+          const sourceState = post.sources[source];
+          if (sourceState && sourceState.removedAt === null) knownActive.add(post.id);
+        }
+        const useFull = requestedFull || knownActive.size === 0;
         store.update({
-          progress: { running: true, source, page: 0, found: 0, message: `Syncing ${label}…` },
+          progress: {
+            running: true,
+            source,
+            page: 0,
+            found: 0,
+            message: useFull ? `Full syncing ${label}…` : `Checking ${label}…`,
+          },
         });
 
         try {
@@ -282,18 +342,32 @@ export function createController(options: ControllerOptions): ArchiveController 
             lastError: null,
           });
 
+          const seed = embeddedSeeds[source];
+          const knownForStop = requestedFull ? undefined : new Set(knownActive);
+          // Posts added by ingestPayload during this page load must not cause
+          // quick sync to stop before reading past an all-new first page.
+          if (knownForStop && seed) {
+            for (const id of seed.freshIds) knownForStop.delete(id);
+          }
+          const stopOnKnownIds = knownForStop && knownForStop.size > 0 ? knownForStop : undefined;
+          if (seed) newPostsCount += seed.freshIds.length;
+
           let pendingMerged: Post[] | null = null;
           let syncPageCount = 0;
           const result = await syncSource({
             source,
             query,
-            seed: embeddedSeeds[source],
+            seed,
+            stopOnKnownIds,
             signal,
             delayMs: options.syncDelayMs ?? 350,
             sleep: options.sleep,
             fetchPage: (request) =>
               bridge.fetchPage({ id: query.id, name: query.name, variables: request.variables }),
             onPage: async (tweets) => {
+              for (const tweet of tweets) {
+                if (!knownActive.has(tweet.id)) newPostsCount += 1;
+              }
               const merged = await backend.merge(source, tweets, now());
               pendingMerged = merged;
               syncPageCount += 1;
@@ -340,6 +414,18 @@ export function createController(options: ControllerOptions): ArchiveController 
               lastError: null,
             });
             syncedAny = true;
+            completedFull = true;
+          } else if (result.ok && result.stoppedEarly) {
+            const finishedAt = now();
+            notifyPostsChanged();
+            delete embeddedSeeds[source];
+            await persistSourceState(source, {
+              lastAttemptAt: attemptAt,
+              lastSuccessAt: finishedAt,
+              complete: previousComplete,
+              lastError: null,
+            });
+            syncedAny = true;
           } else {
             const message = describeSyncError(result.status, result.error ?? "Sync failed");
             errors.push(message);
@@ -375,8 +461,17 @@ export function createController(options: ControllerOptions): ArchiveController 
     const count = store.getSnapshot().posts.length;
     if (errors.length > 0) {
       showToast("error", errors[0], 6500);
+    } else if (completedFull) {
+      showToast(
+        "success",
+        `Full sync complete — ${count} ${count === 1 ? "post" : "posts"} archived`,
+      );
     } else if (syncedAny) {
-      showToast("success", `History synced — ${count} ${count === 1 ? "post" : "posts"} archived`);
+      const message =
+        newPostsCount > 0
+          ? `Synced ${newPostsCount} new ${newPostsCount === 1 ? "post" : "posts"} — ${count} archived`
+          : `Bookmarks up to date — ${count} ${count === 1 ? "post" : "posts"} archived`;
+      showToast("success", message);
     }
   };
 
@@ -440,7 +535,7 @@ export function createController(options: ControllerOptions): ArchiveController 
 
     moveSelection(delta) {
       const state = store.getSnapshot();
-      if (state.dialog) return;
+      if (state.dialog || state.mediaViewer) return;
       const queryKey = JSON.stringify(state.query);
       if (
         !visibleCache ||
@@ -490,6 +585,27 @@ export function createController(options: ControllerOptions): ArchiveController 
 
     closeCategoryDialog() {
       store.update({ dialog: null });
+    },
+
+    openMediaViewer(items, index = 0) {
+      if (items.length === 0) return;
+      const clamped = Math.min(items.length - 1, Math.max(0, Math.trunc(index)));
+      store.update({ mediaViewer: { items: items.slice(), index: clamped } });
+    },
+
+    setMediaViewerIndex(index) {
+      store.update((state) => {
+        const current = state.mediaViewer;
+        if (!current || current.items.length === 0) return {};
+        const length = current.items.length;
+        const next = ((Math.trunc(index) % length) + length) % length;
+        if (next === current.index) return {};
+        return { mediaViewer: { ...current, index: next } };
+      });
+    },
+
+    closeMediaViewer() {
+      if (store.getSnapshot().mediaViewer) store.update({ mediaViewer: null });
     },
 
     async saveCategory(input) {

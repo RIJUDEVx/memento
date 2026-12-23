@@ -1,9 +1,9 @@
-import { useAppState, useController } from "@/components/AppContext";
+import { useAppSelector, useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
 
 export default function Toast() {
   const controller = useController();
-  const { toast } = useAppState();
+  const toast = useAppSelector((state) => state.toast);
   if (!toast) return null;
   return (
     <div className={`toast toast-${toast.kind}`} role="status" aria-live="polite">

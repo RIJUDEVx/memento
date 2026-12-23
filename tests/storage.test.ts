@@ -93,24 +93,51 @@ describe("category storage", () => {
 
   describe("app settings", () => {
     test("defaults to enabled and coerces stored values", async () => {
-      expect(coerceSettings(undefined)).toEqual({ enabled: true, collapsedGroups: [] });
-      expect(coerceSettings({ enabled: false })).toEqual({
+      expect(coerceSettings(undefined)).toEqual({
+        enabled: true,
+        collapsedGroups: [],
+        agentAccess: false,
+      });
+      expect(coerceSettings({ enabled: false, agentAccess: true })).toEqual({
         enabled: false,
         collapsedGroups: [],
+        agentAccess: true,
       });
-      expect(coerceSettings({ enabled: "yes" })).toEqual({ enabled: true, collapsedGroups: [] });
-      expect(coerceSettings(null)).toEqual({ enabled: true, collapsedGroups: [] });
+      expect(coerceSettings({ enabled: "yes", agentAccess: "yes" })).toEqual({
+        enabled: true,
+        collapsedGroups: [],
+        agentAccess: false,
+      });
+      expect(coerceSettings(null)).toEqual({
+        enabled: true,
+        collapsedGroups: [],
+        agentAccess: false,
+      });
 
       stored = {};
-      expect(await loadSettings()).toEqual({ enabled: true, collapsedGroups: [] });
-      await saveSettings({ enabled: false });
-      expect(stored["memento:settings"]).toEqual({ enabled: false, collapsedGroups: [] });
-      expect(await loadSettings()).toEqual({ enabled: false, collapsedGroups: [] });
+      expect(await loadSettings()).toEqual({
+        enabled: true,
+        collapsedGroups: [],
+        agentAccess: false,
+      });
+      await saveSettings({ enabled: false, collapsedGroups: [], agentAccess: true });
+      expect(stored["memento:settings"]).toEqual({
+        enabled: false,
+        collapsedGroups: [],
+        agentAccess: true,
+      });
+      expect(await loadSettings()).toEqual({
+        enabled: false,
+        collapsedGroups: [],
+        agentAccess: true,
+      });
     });
 
     test("settings writes reject on storage errors", async () => {
       failSet = true;
-      await expect(saveSettings({ enabled: false })).rejects.toThrow("storage write failed");
+      await expect(
+        saveSettings({ enabled: false, collapsedGroups: [], agentAccess: false }),
+      ).rejects.toThrow("storage write failed");
       failSet = false;
       failGet = true;
       await expect(loadSettings()).rejects.toThrow("storage read failed");

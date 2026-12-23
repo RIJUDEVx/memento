@@ -1,10 +1,22 @@
-import { memo, useCallback } from "react";
+import { memo, useCallback, useState } from "react";
 
-import { useAppState, useController } from "@/components/AppContext";
+import AgentDialog from "@/components/AgentDialog";
+import { useAppSelector, useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
+import { buildArchiveSnapshot, formatPostsMarkdown } from "@/lib/agent-tools";
 import { hasFacetFilters } from "@/lib/app-store";
+import type { DerivedPost } from "@/lib/categorize";
+import { xPostUrl } from "@/lib/format";
 import { FOCUS_SEARCH_EVENT } from "@/lib/shortcuts";
 import type { FacetCounts, MediaFilter, SortOrder } from "@/lib/types";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuGroup,
+  GlassMenuItem,
+  GlassMenuLabel,
+  GlassMenuTrigger,
+} from "@/ui/Menu";
 
 const MEDIA_OPTIONS: { value: MediaFilter; label: string }[] = [
   { value: "any", label: "All media" },
@@ -22,9 +34,39 @@ const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
   { value: "popular", label: "Most liked" },
 ];
 
-function Toolbar({ facets, visibleCount }: { facets: FacetCounts; visibleCount: number }) {
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function downloadText(filename: string, content: string, mimeType: string): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function Toolbar({ facets, visible }: { facets: FacetCounts; visible: readonly DerivedPost[] }) {
   const controller = useController();
-  const { query, categories, progress, syncMeta } = useAppState();
+  const [agentOpen, setAgentOpen] = useState(false);
+  const visibleCount = visible.length;
+  const { query, categories, posts, progress, syncMeta } = useAppSelector(
+    (s) => ({
+      query: s.query,
+      categories: s.categories,
+      posts: s.posts,
+      progress: s.progress,
+      syncMeta: s.syncMeta,
+    }),
+    (a, b) =>
+      a.query === b.query &&
+      a.categories === b.categories &&
+      a.posts === b.posts &&
+      a.progress === b.progress &&
+      a.syncMeta === b.syncMeta,
+  );
   const selectedCategory =
     query.category !== "all" && query.category !== "uncategorized"
       ? (categories.find((category) => category.id === query.category) ?? null)
@@ -44,6 +86,47 @@ function Toolbar({ facets, visibleCount }: { facets: FacetCounts; visibleCount: 
   if (query.category === "uncategorized") title = "Uncategorized";
   else if (selectedCategory) title = selectedCategory.name;
   const hasErrors = Boolean(syncMeta?.bookmarks.lastError);
+
+  const exportSnapshot = () => {
+    const snapshot = buildArchiveSnapshot(posts, categories, syncMeta);
+    downloadText(
+      `memento-archive-${todayIso()}.json`,
+      `${JSON.stringify(snapshot, null, 2)}\n`,
+      "application/json",
+    );
+  };
+  const viewMarkdown = () =>
+    formatPostsMarkdown(visible, categories, {
+      title: `${title} (${visible.length})`,
+    });
+  const viewJson = () => {
+    const categoriesById = new Map(categories.map((cat) => [cat.id, cat]));
+    return JSON.stringify(
+      visible.map((item) => ({
+        id: item.post.id,
+        url: xPostUrl(item.post.author.handle, item.post.id),
+        author: `@${item.post.author.handle}`,
+        name: item.post.author.name,
+        createdAt: new Date(item.post.createdAt).toISOString(),
+        text: item.post.text,
+        categories: item.categories.map((id) => categoriesById.get(id)?.name ?? id),
+        links: item.post.links.map((link) => link.url),
+        quoted: item.post.quoted
+          ? { author: `@${item.post.quoted.author.handle}`, text: item.post.quoted.text }
+          : null,
+      })),
+      null,
+      2,
+    );
+  };
+  const handleAgentAction = (value: string) => {
+    if (value === "copy-md") void controller.copyLink(viewMarkdown());
+    else if (value === "copy-json") void controller.copyLink(viewJson());
+    else if (value === "export-md") {
+      downloadText(`memento-view-${todayIso()}.md`, `${viewMarkdown()}\n`, "text/markdown");
+    } else if (value === "export-snapshot") exportSnapshot();
+    else if (value === "settings") setAgentOpen(true);
+  };
 
   return (
     <header className="toolbar">
@@ -174,6 +257,29 @@ function Toolbar({ facets, visibleCount }: { facets: FacetCounts; visibleCount: 
           </button>
         ) : null}
 
+        <GlassMenu onAction={handleAgentAction}>
+          <GlassMenuTrigger
+            className="btn"
+            aria-label="Agent and export options"
+            title="Agent access, MCP, and export"
+          >
+            <Icon name="bot" size={15} /> Agent
+          </GlassMenuTrigger>
+          <GlassMenuContent side="bottom" align="end" sideOffset={6} className="sync-menu">
+            <GlassMenuGroup>
+              <GlassMenuLabel>Current view ({visibleCount})</GlassMenuLabel>
+              <GlassMenuItem value="copy-md">Copy as Markdown</GlassMenuItem>
+              <GlassMenuItem value="copy-json">Copy as JSON</GlassMenuItem>
+              <GlassMenuItem value="export-md">Export Markdown digest</GlassMenuItem>
+            </GlassMenuGroup>
+            <GlassMenuGroup>
+              <GlassMenuLabel>Agents &amp; MCP</GlassMenuLabel>
+              <GlassMenuItem value="export-snapshot">Export snapshot (JSON)</GlassMenuItem>
+              <GlassMenuItem value="settings">Agent access &amp; MCP…</GlassMenuItem>
+            </GlassMenuGroup>
+          </GlassMenuContent>
+        </GlassMenu>
+
         {controller.canSync ? (
           progress.running ? (
             <button
@@ -187,16 +293,41 @@ function Toolbar({ facets, visibleCount }: { facets: FacetCounts; visibleCount: 
               <span>Stop</span>
             </button>
           ) : (
-            <button
-              type="button"
-              className="btn btn-primary sync-btn"
-              onClick={() => void controller.sync()}
-            >
-              <Icon name="refresh" size={15} /> Sync
-            </button>
+            <div className="sync-split">
+              <button
+                type="button"
+                className="btn btn-primary sync-btn"
+                title="Sync new bookmarks (stops when reaching posts already archived)"
+                onClick={() => void controller.sync()}
+              >
+                <Icon name="refresh" size={15} /> Sync
+              </button>
+              <GlassMenu
+                onAction={(value) => {
+                  if (value === "quick") void controller.sync();
+                  else if (value === "full") void controller.sync({ full: true });
+                }}
+              >
+                <GlassMenuTrigger
+                  className="btn btn-primary sync-btn-more"
+                  aria-label="More sync options"
+                  title="More sync options"
+                >
+                  <Icon name="arrowDown" size={14} />
+                </GlassMenuTrigger>
+                <GlassMenuContent side="bottom" align="end" sideOffset={6} className="sync-menu">
+                  <GlassMenuGroup>
+                    <GlassMenuLabel>Sync mode</GlassMenuLabel>
+                    <GlassMenuItem value="quick">Sync new posts</GlassMenuItem>
+                    <GlassMenuItem value="full">Full sync (check all &amp; removals)</GlassMenuItem>
+                  </GlassMenuGroup>
+                </GlassMenuContent>
+              </GlassMenu>
+            </div>
           )
         ) : null}
       </div>
+      <AgentDialog open={agentOpen} onOpenChange={setAgentOpen} onExportSnapshot={exportSnapshot} />
     </header>
   );
 }

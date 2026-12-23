@@ -1,4 +1,5 @@
 import { PopoverClose, PopoverTitle } from "@ui-sdk/react/popover";
+import { useCallback, useRef, useState } from "react";
 
 import { useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
@@ -14,11 +15,51 @@ export default function PostCategoryMenu({
   categories: readonly Category[];
 }) {
   const controller = useController();
+  const [open, setOpen] = useState(false);
+  const restoreFocusRef = useRef(false);
+
+  const closedButtonRef = useCallback((node: HTMLButtonElement | null) => {
+    if (!node || !restoreFocusRef.current) return;
+    restoreFocusRef.current = false;
+    node.focus();
+  }, []);
+
+  // Avoid mounting a UI SDK Popover primitive (store, listeners, effects,
+  // microtasks) on every closed card in the virtualized feed.
+  if (!open) {
+    return (
+      <button
+        ref={closedButtonRef}
+        type="button"
+        className="ui-popover-trigger chip chip-add"
+        aria-label="Categorize post"
+        aria-haspopup="dialog"
+        aria-expanded={false}
+        onClick={(event) => {
+          event.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        <Icon name="plus" size={13} />
+        <span>Category</span>
+      </button>
+    );
+  }
+
   const { post } = derived;
   const assigned = new Set(derived.categories);
+  const autoSet = new Set(derived.autoCategories);
 
   return (
-    <GlassPopover>
+    <GlassPopover
+      open
+      onOpenChange={(next) => {
+        if (!next) {
+          restoreFocusRef.current = true;
+          setOpen(false);
+        }
+      }}
+    >
       <GlassPopoverTrigger className="chip chip-add" aria-label="Categorize post">
         <Icon name="plus" size={13} />
         <span>Category</span>
@@ -33,7 +74,7 @@ export default function PostCategoryMenu({
           ) : (
             categories.map((category) => {
               const checked = assigned.has(category.id);
-              const auto = derived.autoCategories.includes(category.id);
+              const auto = autoSet.has(category.id);
               return (
                 <label key={category.id} className="cat-option">
                   <input
@@ -61,7 +102,11 @@ export default function PostCategoryMenu({
         <div className="popover-foot">
           <PopoverClose
             className="btn btn-ghost btn-sm popover-new"
-            onClick={() => controller.openCategoryDialog(null, post.id)}
+            onClick={() => {
+              restoreFocusRef.current = false;
+              setOpen(false);
+              controller.openCategoryDialog(null, post.id);
+            }}
           >
             <Icon name="plus" size={13} /> New category
           </PopoverClose>

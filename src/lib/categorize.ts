@@ -112,15 +112,27 @@ function ruleMatch(
 
 export function categoryMatches(post: Post, category: Category): boolean {
   if (!hasRules(category)) return false;
-  const text = `${post.text}\n${post.quoted?.text ?? ""}`.toLowerCase();
-  const authors = new Set([
-    post.author.handle.toLowerCase(),
-    ...(post.quoted ? [post.quoted.author.handle.toLowerCase()] : []),
-  ]);
+  const { text, authors } = postRuleInput(post);
   return ruleMatch(prepareCategory(category), text, authors, postHosts(post));
 }
 
 const haystackCache = new WeakMap<Post, string>();
+const ruleInputCache = new WeakMap<Post, { text: string; authors: ReadonlySet<string> }>();
+const derivedCache = new WeakMap<readonly Category[], WeakMap<Post, DerivedPost>>();
+
+function postRuleInput(post: Post): { text: string; authors: ReadonlySet<string> } {
+  const cached = ruleInputCache.get(post);
+  if (cached) return cached;
+  const input = {
+    text: `${post.text}\n${post.quoted?.text ?? ""}`.toLowerCase(),
+    authors: new Set([
+      post.author.handle.toLowerCase(),
+      ...(post.quoted ? [post.quoted.author.handle.toLowerCase()] : []),
+    ]),
+  };
+  ruleInputCache.set(post, input);
+  return input;
+}
 
 function deriveWithPrepared(
   post: Post,
@@ -130,11 +142,7 @@ function deriveWithPrepared(
   const auto: string[] = [];
   const hidden = new Set(post.hiddenCategories);
   const effective = new Set<string>();
-  const text = `${post.text}\n${post.quoted?.text ?? ""}`.toLowerCase();
-  const authors = new Set([
-    post.author.handle.toLowerCase(),
-    ...(post.quoted ? [post.quoted.author.handle.toLowerCase()] : []),
-  ]);
+  const { text, authors } = postRuleInput(post);
   const hosts = postHosts(post);
   for (const category of prepared) {
     if (ruleMatch(category, text, authors, hosts)) {
@@ -168,9 +176,24 @@ export function derivePosts(
   posts: readonly Post[],
   categories: readonly Category[],
 ): DerivedPost[] {
-  const prepared = categories.map(prepareCategory);
-  const known = new Set(prepared.map((category) => category.id));
-  return posts.map((post) => deriveWithPrepared(post, prepared, known));
+  let byPost = derivedCache.get(categories);
+  if (!byPost) {
+    byPost = new WeakMap();
+    derivedCache.set(categories, byPost);
+  }
+  let prepared: PreparedCategory[] | null = null;
+  let known: Set<string> | null = null;
+  return posts.map((post) => {
+    const cached = byPost.get(post);
+    if (cached) return cached;
+    if (!prepared) {
+      prepared = categories.map(prepareCategory);
+      known = new Set(prepared.map((category) => category.id));
+    }
+    const derived = deriveWithPrepared(post, prepared, known!);
+    byPost.set(post, derived);
+    return derived;
+  });
 }
 
 export function isRemoved(post: Post): boolean {
@@ -281,16 +304,28 @@ export function facetCounts(derived: readonly DerivedPost[], query: ArchiveQuery
   const terms = searchTerms(query.search);
 
   for (const item of derived) {
-    if (matchesQuery(item, query, terms)) total += 1;
-    if (matchesQuery(item, query, terms, "category")) {
+    const { post } = item;
+    if (query.removedOnly && !isRemoved(post)) continue;
+    if (!matchesMedia(post, query.media)) continue;
+    if (!matchesTerms(item, terms)) continue;
+
+    const categoryMatch =
+      query.category === "all" ||
+      (query.category === "uncategorized"
+        ? item.categories.length === 0
+        : item.categories.includes(query.category));
+    const authorMatch = !query.author || post.author.handle === query.author;
+
+    if (categoryMatch && authorMatch) total += 1;
+    if (authorMatch) {
       if (item.categories.length === 0) uncategorized += 1;
       for (const id of item.categories) categories[id] = (categories[id] ?? 0) + 1;
     }
-    if (matchesQuery(item, query, terms, "author")) {
-      const handle = item.post.author.handle;
+    if (categoryMatch) {
+      const handle = post.author.handle;
       const existing = authorMap.get(handle);
       if (existing) existing.count += 1;
-      else authorMap.set(handle, { handle, name: item.post.author.name, count: 1 });
+      else authorMap.set(handle, { handle, name: post.author.name, count: 1 });
     }
   }
 

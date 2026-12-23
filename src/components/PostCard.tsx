@@ -48,7 +48,15 @@ function QuotedCard({ quoted }: { quoted: QuotedPost }) {
           onClick={stop}
         >
           {quoted.author.avatarUrl ? (
-            <img src={quoted.author.avatarUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            <img
+              src={quoted.author.avatarUrl}
+              alt=""
+              width={20}
+              height={20}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
           ) : (
             <span>{quoted.author.name.slice(0, 1)}</span>
           )}
@@ -102,16 +110,22 @@ function sourceIcon(_source: SourceId): "bookmark" {
 function PostCard({
   derived,
   categories,
+  categoriesById,
   selected,
 }: {
   derived: DerivedPost;
   categories: readonly Category[];
+  categoriesById: ReadonlyMap<string, Category>;
   selected: boolean;
 }) {
   const controller = useController();
   const { post } = derived;
   const [showAllLinks, setShowAllLinks] = useState(false);
-  const assigned = categories.filter((category) => derived.categories.includes(category.id));
+  const assigned: Category[] = [];
+  for (const id of derived.categories) {
+    const category = categoriesById.get(id);
+    if (category) assigned.push(category);
+  }
   const removed = isRemoved(post);
 
   return (
@@ -136,7 +150,15 @@ function PostCard({
           onClick={stop}
         >
           {post.author.avatarUrl ? (
-            <img src={post.author.avatarUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+            <img
+              src={post.author.avatarUrl}
+              alt=""
+              width={38}
+              height={38}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
           ) : (
             <span className="avatar-fallback">{post.author.name.slice(0, 1)}</span>
           )}

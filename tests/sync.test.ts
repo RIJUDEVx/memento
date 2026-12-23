@@ -353,6 +353,83 @@ describe("syncSource", () => {
     expect(describeSyncError(429, "Too many")).toContain("rate-limited");
     expect(describeSyncError(500, "Server broke")).toBe("Server broke");
   });
+
+  test("stops after the first page containing an already-archived post in quick sync mode", async () => {
+    const requested: (string | null)[] = [];
+    const streamed: string[][] = [];
+    const result = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      stopOnKnownIds: new Set(["old-1"]),
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async (request) => {
+        requested.push(request.cursor);
+        if (request.cursor === null) return { ok: true, payload: page(["new-1", "new-2"], "c2") };
+        if (request.cursor === "c2") return { ok: true, payload: page(["new-3", "old-1"], "c3") };
+        return { ok: true, payload: page(["old-2"], null) };
+      },
+      onPage: (tweets) => {
+        streamed.push(tweets.map((t) => t.id));
+      },
+    });
+    expect(requested).toEqual([null, "c2"]);
+    expect(streamed).toEqual([
+      ["new-1", "new-2"],
+      ["new-3", "old-1"],
+    ]);
+    expect(result).toMatchObject({
+      ok: true,
+      complete: false,
+      stoppedEarly: true,
+      pages: 2,
+      error: null,
+    });
+  });
+
+  test("quick sync stops immediately with zero fetches when the embedded seed already hit a known post", async () => {
+    let calls = 0;
+    const result = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      seed: { ids: ["new-1", "old-1"], cursor: "c2", hadKnown: true },
+      stopOnKnownIds: new Set(["old-1"]),
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async () => {
+        calls += 1;
+        return { ok: true, payload: page(["old-2"], null) };
+      },
+    });
+    expect(calls).toBe(0);
+    expect(result).toMatchObject({
+      ok: true,
+      complete: false,
+      stoppedEarly: true,
+      pages: 0,
+      error: null,
+    });
+  });
+
+  test("quick sync still fails if the overlap page contains unreadable entries or GraphQL errors", async () => {
+    const unreadable = {
+      entry_id: "tweet-anon",
+      content: { __typename: "TimelineTimelineItem", itemContent: { __typename: "TimelineTweet" } },
+    };
+    const result = await syncSource({
+      source: "bookmarks",
+      query: baseQuery,
+      stopOnKnownIds: new Set(["1"]),
+      delayMs: 0,
+      sleep: async () => {},
+      fetchPage: async () => ({
+        ok: true,
+        payload: pageOf([item("1"), unreadable], "c2"),
+      }),
+    });
+    expect(result).toMatchObject({ ok: false, complete: false, stoppedEarly: false });
+    expect(result.error).toContain("could not read");
+  });
 });
 
 describe("partial page errors and unparseable entries", () => {

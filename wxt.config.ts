@@ -9,7 +9,7 @@ export default defineConfig({
     description:
       "A private, local archive of your X Bookmarks. Posts stay readable after they are removed, with categories and filters.",
     version: "0.1.0",
-    permissions: ["storage"],
+    permissions: ["storage", "nativeMessaging"],
     host_permissions: ["https://x.com/*", "https://twitter.com/*"],
     icons: {
       16: "/icon/16.png",

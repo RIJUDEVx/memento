@@ -133,6 +133,7 @@ export default defineContentScript({
       const announceCaptured = () => {
         if (announced) return;
         announced = true;
+        observer.disconnect();
         for (const script of document.querySelectorAll("script")) remember(script);
         const inspection = inspectTsrScripts(scripts);
         if (Object.keys(inspection.queries).length > 0) {
