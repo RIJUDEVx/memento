@@ -346,6 +346,7 @@
 /* ---------- workspace, toolbar and sync ---------- */
 
 .workspace {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -638,6 +639,37 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+.scroll-fabs {
+  position: absolute;
+  right: 18px;
+  bottom: 76px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scroll-fab {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--overlay-bg);
+  color: var(--text);
+  box-shadow: var(--overlay-shadow);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    transform 120ms ease;
+}
+
+.scroll-fab:hover {
+  background: var(--surface-strong);
+  transform: translateY(-1px);
 }
 
 .sync-strip {

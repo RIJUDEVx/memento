@@ -24,6 +24,15 @@ function CategoryRow({
     <div className="cat-row">
       <button
         type="button"
+        className="icon-button cat-edit"
+        aria-label={`Edit ${category.name}`}
+        title={`Edit ${category.name}`}
+        onClick={onEdit}
+      >
+        <Icon name="edit" size={13} />
+      </button>
+      <button
+        type="button"
         className={`nav-item ${active ? "is-active" : ""}`}
         aria-pressed={active}
         onClick={onSelect}
@@ -31,15 +40,6 @@ function CategoryRow({
         <span className="cat-dot" data-color={category.color} />
         <span className="nav-label">{category.name}</span>
         <span className="nav-count">{count}</span>
-      </button>
-      <button
-        type="button"
-        className="icon-button cat-edit"
-        aria-label={`Edit ${category.name}`}
-        title={`Edit ${category.name}`}
-        onClick={onEdit}
-      >
-        <Icon name="edit" size={13} />
       </button>
     </div>
   );
@@ -129,20 +129,22 @@ function Sidebar({
           ) : null}
 
           <p className="nav-subheading">Basics</p>
-          <button
-            type="button"
-            className={`nav-item ${query.category === "uncategorized" ? "is-active" : ""}`}
-            aria-pressed={query.category === "uncategorized"}
-            onClick={() =>
-              controller.setQuery({
-                category: query.category === "uncategorized" ? "all" : "uncategorized",
-              })
-            }
-          >
-            <Icon name="sparkles" size={15} />
-            <span className="nav-label">Uncategorized</span>
-            <span className="nav-count">{facets.uncategorized}</span>
-          </button>
+          {facets.uncategorized > 0 || query.category === "uncategorized" ? (
+            <button
+              type="button"
+              className={`nav-item ${query.category === "uncategorized" ? "is-active" : ""}`}
+              aria-pressed={query.category === "uncategorized"}
+              onClick={() =>
+                controller.setQuery({
+                  category: query.category === "uncategorized" ? "all" : "uncategorized",
+                })
+              }
+            >
+              <Icon name="sparkles" size={15} />
+              <span className="nav-label">Uncategorized</span>
+              <span className="nav-count">{facets.uncategorized}</span>
+            </button>
+          ) : null}
           {renderRows(groups.basics)}
 
           {groups.apps.length > 0 ? (

@@ -1,5 +1,5 @@
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import { useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
@@ -13,10 +13,12 @@ export default function PostList({
   visible,
   categories,
   scrollElement,
+  resetKey,
 }: {
   visible: DerivedPost[];
   categories: readonly Category[];
   scrollElement: HTMLDivElement | null;
+  resetKey?: string;
 }) {
   const controller = useController();
   const state = useAppState();
@@ -29,6 +31,7 @@ export default function PostList({
     getItemKey: (index) => visible[index].post.id,
   });
 
+  const prevResetKeyRef = useRef(resetKey);
   const selectedIndex = state.selectedPostId
     ? visible.findIndex((item) => item.post.id === state.selectedPostId)
     : -1;
@@ -37,7 +40,14 @@ export default function PostList({
   // it after render; use that moment to bring the selected row into view.
   const innerRef = useCallback(
     (node: HTMLUListElement | null) => {
-      if (!node || selectedIndex < 0) return;
+      if (!node) return;
+      if (resetKey !== undefined && prevResetKeyRef.current !== resetKey) {
+        prevResetKeyRef.current = resetKey;
+        if (scrollElement) scrollElement.scrollTop = 0;
+        virtualizer.scrollToOffset(0);
+        return;
+      }
+      if (selectedIndex < 0) return;
       const scrollEl = scrollElement;
       const items = virtualizer.getVirtualItems();
       const row = items.find((item) => item.index === selectedIndex);
@@ -51,7 +61,7 @@ export default function PostList({
         virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
       }
     },
-    [selectedIndex, scrollElement, virtualizer],
+    [selectedIndex, scrollElement, virtualizer, resetKey],
   );
 
   if (state.posts.length === 0) {

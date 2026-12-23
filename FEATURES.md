@@ -14,6 +14,8 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 | Toolbar icon            | Opens the Memento popup (on/off switch + Open Bookmarks).                                                                                                                  |
 | Popup                   | **Enable Memento** turns the takeover on/off everywhere. Off removes Memento and restores X's own page without reloading; the setting (`memento:settings`) defaults to on. |
 
+| Scroll buttons | Floating buttons at the lower right appear while scrolling: jump to the top or bottom of the feed. Switching category, search, author, media or sort resets the feed to the top. Uncategorized is hidden when its count is zero. |
+
 ## Sync
 
 | Control / event     | Behaviour                                                                                                                                                                                                                                                                                             |
@@ -30,15 +32,15 @@ sync behaviour are summarised here and detailed in [README.md](README.md) and
 
 ## Sidebar
 
-| Control               | Behaviour                                                                                                                                                                                                                                          |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| All posts             | Clears the category filter; keeps search and facet filters.                                                                                                                                                                                        |
-| All bookmarks         | Shows every archived bookmark, including removed ones (filter with **Removed**).                                                                                                                                                                   |
-| Uncategorized         | Shows posts whose effective categories are empty.                                                                                                                                                                                                  |
-| Category rows         | Grouped as Go-to (pinned, via the dialog checkbox), Basics (fixed order, Uncategorized first), Apps & projects (alphabetical), then Topics (alphabetical). Each row shows color dot, name and faceted count; the edit pencil sits after the count. |
-| + (heading)           | Opens the new-category dialog.                                                                                                                                                                                                                     |
-| Footer                | Last sync time, warning if the last sync had an error, shortcut hints, local-only note.                                                                                                                                                            |
-| Empty categories hint | Explains rules when no categories exist.                                                                                                                                                                                                           |
+| Control               | Behaviour                                                                                                                                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| All posts             | Clears the category filter; keeps search and facet filters.                                                                                                                                                                                                               |
+| All bookmarks         | Shows every archived bookmark, including removed ones (filter with **Removed**).                                                                                                                                                                                          |
+| Uncategorized         | Shows posts whose effective categories are empty.                                                                                                                                                                                                                         |
+| Category rows         | Grouped as Go-to (pinned, via the dialog checkbox), Basics (fixed order, Uncategorized first), Apps & projects (alphabetical), then Topics (alphabetical). Each row shows color dot, name and faceted count; the edit pencil sits at the left of the row, before the dot. |
+| + (heading)           | Opens the new-category dialog.                                                                                                                                                                                                                                            |
+| Footer                | Last sync time, warning if the last sync had an error, shortcut hints, local-only note.                                                                                                                                                                                   |
+| Empty categories hint | Explains rules when no categories exist.                                                                                                                                                                                                                                  |
 
 ## Toolbar
 

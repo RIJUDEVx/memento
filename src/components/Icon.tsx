@@ -1,6 +1,7 @@
 import {
   Alert02Icon,
   ArrowDown01Icon,
+  ArrowUp01Icon,
   ArrowUpRight01Icon,
   Bookmark01Icon,
   Cancel01Icon,
@@ -29,6 +30,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 const ICONS = {
   alert: Alert02Icon,
   arrowDown: ArrowDown01Icon,
+  arrowUp: ArrowUp01Icon,
   arrowUpRight: ArrowUpRight01Icon,
   bookmark: Bookmark01Icon,
   cancel: Cancel01Icon,

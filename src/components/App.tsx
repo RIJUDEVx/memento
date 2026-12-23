@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { ControllerProvider, useAppState, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import CategoryDialog from "@/components/CategoryDialog";
+import Icon from "@/components/Icon";
 import PostList from "@/components/PostList";
 import Sidebar from "@/components/Sidebar";
 import Toast from "@/components/Toast";
@@ -33,6 +34,7 @@ function Shell() {
   const controller = useController();
   const state = useAppState();
   const [feedScrollElement, setFeedScrollElement] = useState<HTMLDivElement | null>(null);
+  const [scrollAffordance, setScrollAffordance] = useState({ up: false, down: false });
   const feedKey = `${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`;
   const prevFeedKeyRef = useRef(feedKey);
   // Callback identity changes with feedKey, so React re-runs it on filter
@@ -40,15 +42,48 @@ function Shell() {
   // (which would discard the virtualizer measurement cache).
   const feedScrollCallback = useCallback(
     (node: HTMLDivElement | null) => {
-      setFeedScrollElement(node);
+      // Identity changes call this with null (or cleanup) before re-attaching
+      // the same node; ignoring null avoids detaching the virtualizer, which
+      // would resurrect the previous scroll offset.
       if (!node) return;
+      setFeedScrollElement((current) => (current === node ? current : node));
       if (prevFeedKeyRef.current !== feedKey) {
         prevFeedKeyRef.current = feedKey;
         node.scrollTop = 0;
       }
+      const updateAffordance = () => {
+        const next = {
+          up: node.scrollTop > 600,
+          down: node.scrollTop < node.scrollHeight - node.clientHeight - 600,
+        };
+        setScrollAffordance((current) =>
+          current.up === next.up && current.down === next.down ? current : next,
+        );
+      };
+      updateAffordance();
+      node.addEventListener("scroll", updateAffordance, { passive: true });
+      return () => node.removeEventListener("scroll", updateAffordance);
     },
     [feedKey],
   );
+  const scrollFeedToTop = () => {
+    const el = feedScrollElement;
+    if (!el) return;
+    el.scrollTo({ top: 0, behavior: el.scrollTop > 4000 ? "auto" : "smooth" });
+  };
+  const scrollFeedToBottom = () => {
+    const el = feedScrollElement;
+    if (!el) return;
+    // Virtualized heights settle over a few frames as end rows measure, so
+    // re-pin to the (growing) bottom until it stabilizes.
+    let attempts = 0;
+    const pin = () => {
+      el.scrollTop = el.scrollHeight;
+      attempts += 1;
+      if (attempts < 14) requestAnimationFrame(pin);
+    };
+    pin();
+  };
   const derived = useMemo(
     () => derivePosts(state.posts, state.categories),
     [state.posts, state.categories],
@@ -102,8 +137,35 @@ function Shell() {
             visible={visible}
             categories={state.categories}
             scrollElement={feedScrollElement}
+            resetKey={feedKey}
           />
         </div>
+        {scrollAffordance.up || scrollAffordance.down ? (
+          <div className="scroll-fabs" aria-label="Scroll shortcuts">
+            {scrollAffordance.up ? (
+              <button
+                type="button"
+                className="scroll-fab"
+                onClick={scrollFeedToTop}
+                aria-label="Scroll to top"
+                title="Scroll to top"
+              >
+                <Icon name="arrowUp" size={18} />
+              </button>
+            ) : null}
+            {scrollAffordance.down ? (
+              <button
+                type="button"
+                className="scroll-fab"
+                onClick={scrollFeedToBottom}
+                aria-label="Scroll to bottom"
+                title="Scroll to bottom"
+              >
+                <Icon name="arrowDown" size={18} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
       {state.dialog ? (
         <CategoryDialog
