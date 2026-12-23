@@ -15,7 +15,9 @@ and swatches.
 ## Regions
 
 - **Sidebar (256px).** Brand, **Bookmarks** view (All bookmarks), then **Categories**
-  grouped as **Apps & projects** first (by proper name), then **Go-to** (pinned:
+  grouped as **Apps & projects** first (by proper name: CRM, Doc Gen, Selegic Web,
+  Selegic Internal, Relic, Memento, Paperless, cf-ci, and the other own projects),
+  then **Go-to** (pinned:
   CRM & Sales, Code Review, Docs & Writing, Performance, Optimization by default),
   **Basics** (the fixed eight plus Uncategorized), and **Topics** (alphabetical). Each row is the edit pencil at
   the left edge, then a color dot, name and count at the right. Floating scroll-to-top

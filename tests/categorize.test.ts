@@ -250,19 +250,15 @@ describe("filtering, sorting and facets", () => {
         cat("cat-agent-skills", "Agent Skills"),
       ];
       const groups = groupCategories(categories);
-      expect(groups.pinned.map((c) => c.id)).toEqual([
-        "cat-crm",
-        "cat-documentation",
-        "cat-performance",
-      ]);
+      expect(groups.pinned.map((c) => c.id)).toEqual(["cat-documentation", "cat-performance"]);
       expect(groups.basics.map((c) => c.id)).toEqual(["cat-design", "cat-engineering", "cat-ai"]);
       expect(groups.apps.map((c) => c.id)).toEqual([
         "cat-agent-skills",
         "cat-cf-ci",
+        "cat-crm",
         "cat-paperless",
-        "cat-t3-code",
       ]);
-      expect(groups.topics.map((c) => c.id)).toEqual(["cat-seo", "cat-custom-1"]);
+      expect(groups.topics.map((c) => c.id)).toEqual(["cat-seo", "cat-t3-code", "cat-custom-1"]);
       const all = [...groups.pinned, ...groups.basics, ...groups.apps, ...groups.topics];
       expect(new Set(all.map((c) => c.id)).size).toBe(categories.length);
     });
@@ -275,7 +271,7 @@ describe("filtering, sorting and facets", () => {
       expect(isPinnedCategory(cat("cat-crm", "CRM & Sales"))).toBe(true);
       const groups = groupCategories([custom, unpinnedDefault]);
       expect(groups.pinned.map((c) => c.id)).toEqual(["cat-x"]);
-      expect(groups.topics.map((c) => c.id)).toEqual(["cat-crm"]);
+      expect(groups.apps.map((c) => c.id)).toEqual(["cat-crm"]);
     });
 
     test("user-created categories fall into Topics alphabetically", () => {

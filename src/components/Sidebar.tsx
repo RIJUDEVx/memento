@@ -1,11 +1,30 @@
-import { memo } from "react";
+import { memo, type ReactNode, useCallback, useState } from "react";
 
 import { useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
-import { groupCategories } from "@/lib/categorize";
+import { groupCategories, isPinnedCategory } from "@/lib/categorize";
 import { formatSyncedAt } from "@/lib/format";
+import { loadSettings, onSettingsChanged, saveSettings } from "@/lib/storage";
 import type { ArchiveQuery, Category, FacetCounts, SyncMeta, SyncProgress } from "@/lib/types";
+import {
+  GlassMenu,
+  GlassMenuContent,
+  GlassMenuGroup,
+  GlassMenuItem,
+  GlassMenuLabel,
+  GlassMenuSeparator,
+  GlassMenuTrigger,
+} from "@/ui/Menu";
+
+type GroupKey = "apps" | "pinned" | "basics" | "topics";
+
+const GROUP_TITLES: Record<GroupKey, string> = {
+  apps: "Apps & projects",
+  pinned: "Go-to",
+  basics: "Basics",
+  topics: "Topics",
+};
 
 function CategoryRow({
   category,
@@ -13,34 +32,83 @@ function CategoryRow({
   count,
   onSelect,
   onEdit,
+  onTogglePinned,
 }: {
   category: Category;
   active: boolean;
   count: number;
   onSelect: () => void;
   onEdit: () => void;
+  onTogglePinned: () => void;
 }) {
+  const pinned = isPinnedCategory(category);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [anchor, setAnchor] = useState({ x: 0, y: 0 });
+
+  const openMenu = (x: number, y: number) => {
+    setAnchor({ x, y });
+    setMenuOpen(true);
+  };
+
   return (
-    <div className="cat-row">
-      <button
-        type="button"
-        className="icon-button cat-edit"
-        aria-label={`Edit ${category.name}`}
-        title={`Edit ${category.name}`}
-        onClick={onEdit}
+    <div
+      onContextMenu={(event) => {
+        event.preventDefault();
+        openMenu(event.clientX, event.clientY);
+      }}
+    >
+      <GlassMenu
+        open={menuOpen}
+        modal={false}
+        onOpenChange={(open) => setMenuOpen(open)}
+        onAction={(value) => {
+          if (value === "edit") onEdit();
+          else if (value === "pin") onTogglePinned();
+          else if (value === "filter") onSelect();
+        }}
       >
-        <Icon name="edit" size={13} />
-      </button>
-      <button
-        type="button"
-        className={`nav-item ${active ? "is-active" : ""}`}
-        aria-pressed={active}
-        onClick={onSelect}
-      >
-        <span className="cat-dot" data-color={category.color} />
-        <span className="nav-label">{category.name}</span>
-        <span className="nav-count">{count}</span>
-      </button>
+        <GlassMenuTrigger
+          aria-hidden="true"
+          tabIndex={-1}
+          style={{
+            position: "fixed",
+            left: anchor.x,
+            top: anchor.y,
+            width: 1,
+            height: 1,
+            opacity: 0,
+            pointerEvents: "none",
+          }}
+        />
+        <button
+          type="button"
+          className={`nav-item ${active ? "is-active" : ""}`}
+          aria-pressed={active}
+          onClick={onSelect}
+          onKeyDown={(event) => {
+            if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+              event.preventDefault();
+              const rect = event.currentTarget.getBoundingClientRect();
+              openMenu(rect.left + 12, rect.bottom - 4);
+            }
+          }}
+        >
+          <span className="cat-dot" data-color={category.color} />
+          <span className="nav-label">{category.name}</span>
+          <span className="nav-count">{count}</span>
+        </button>
+        <GlassMenuContent side="bottom" align="start" sideOffset={4} className="cat-menu">
+          <GlassMenuGroup>
+            <GlassMenuLabel>{category.name}</GlassMenuLabel>
+            <GlassMenuItem value="filter">Filter posts</GlassMenuItem>
+            <GlassMenuItem value="pin">
+              {pinned ? "Unpin from Go-to" : "Pin to Go-to"}
+            </GlassMenuItem>
+            <GlassMenuSeparator />
+            <GlassMenuItem value="edit">Edit category…</GlassMenuItem>
+          </GlassMenuGroup>
+        </GlassMenuContent>
+      </GlassMenu>
     </div>
   );
 }
@@ -61,10 +129,39 @@ function Sidebar({
   progress: SyncProgress;
 }) {
   const controller = useController();
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const allActive = query.category === "all";
   const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
   const syncError = syncMeta?.bookmarks.lastError ?? null;
   const groups = groupCategories(categories);
+
+  const navRef = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    let alive = true;
+    const apply = (keys: readonly string[]) => {
+      if (!alive) return;
+      setCollapsed(Object.fromEntries(keys.map((key) => [key, true])));
+    };
+    loadSettings()
+      .then((settings) => apply(settings.collapsedGroups))
+      .catch(() => {});
+    const stop = onSettingsChanged((settings) => apply(settings.collapsedGroups));
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, []);
+
+  const toggleGroup = (key: GroupKey) => {
+    const nextCollapsed = { ...collapsed };
+    if (nextCollapsed[key]) delete nextCollapsed[key];
+    else nextCollapsed[key] = true;
+    setCollapsed(nextCollapsed);
+    const keys = Object.keys(nextCollapsed).filter((item) => nextCollapsed[item]);
+    void loadSettings()
+      .then((current) => saveSettings({ ...current, collapsedGroups: keys }))
+      .catch(() => {});
+  };
 
   const renderRows = (rows: readonly Category[]) =>
     rows.map((category) => (
@@ -79,8 +176,53 @@ function Sidebar({
           })
         }
         onEdit={() => controller.openCategoryDialog(category)}
+        onTogglePinned={() => void controller.toggleCategoryPinned(category)}
       />
     ));
+
+  const groupSection = (key: GroupKey, rows: readonly Category[], extra?: ReactNode) => {
+    if (rows.length === 0 && !extra) return null;
+    const isCollapsed = Boolean(collapsed[key]);
+    return (
+      <>
+        <button
+          type="button"
+          className="nav-subheading group-toggle"
+          aria-expanded={!isCollapsed}
+          onClick={() => toggleGroup(key)}
+        >
+          <span className={`group-chevron ${isCollapsed ? "is-collapsed" : ""}`} aria-hidden="true">
+            <Icon name="arrowDown" size={12} />
+          </span>
+          <span>{GROUP_TITLES[key]}</span>
+        </button>
+        {isCollapsed ? null : (
+          <>
+            {extra}
+            {renderRows(rows)}
+          </>
+        )}
+      </>
+    );
+  };
+
+  const uncategorizedRow =
+    facets.uncategorized > 0 || query.category === "uncategorized" ? (
+      <button
+        type="button"
+        className={`nav-item ${query.category === "uncategorized" ? "is-active" : ""}`}
+        aria-pressed={query.category === "uncategorized"}
+        onClick={() =>
+          controller.setQuery({
+            category: query.category === "uncategorized" ? "all" : "uncategorized",
+          })
+        }
+      >
+        <Icon name="sparkles" size={15} />
+        <span className="nav-label">Uncategorized</span>
+        <span className="nav-count">{facets.uncategorized}</span>
+      </button>
+    ) : null;
 
   return (
     <aside className="sidebar">
@@ -92,7 +234,7 @@ function Sidebar({
         </div>
       </header>
 
-      <nav className="side-nav" aria-label="Archive views">
+      <nav ref={navRef} className="side-nav" aria-label="Archive views">
         <div className="nav-section">
           <p className="nav-heading">Bookmarks</p>
           <button
@@ -121,45 +263,10 @@ function Sidebar({
             </button>
           </div>
 
-          {groups.apps.length > 0 ? (
-            <>
-              <p className="nav-subheading">Apps &amp; projects</p>
-              {renderRows(groups.apps)}
-            </>
-          ) : null}
-
-          {groups.pinned.length > 0 ? (
-            <>
-              <p className="nav-subheading">Go-to</p>
-              {renderRows(groups.pinned)}
-            </>
-          ) : null}
-
-          <p className="nav-subheading">Basics</p>
-          {facets.uncategorized > 0 || query.category === "uncategorized" ? (
-            <button
-              type="button"
-              className={`nav-item ${query.category === "uncategorized" ? "is-active" : ""}`}
-              aria-pressed={query.category === "uncategorized"}
-              onClick={() =>
-                controller.setQuery({
-                  category: query.category === "uncategorized" ? "all" : "uncategorized",
-                })
-              }
-            >
-              <Icon name="sparkles" size={15} />
-              <span className="nav-label">Uncategorized</span>
-              <span className="nav-count">{facets.uncategorized}</span>
-            </button>
-          ) : null}
-          {renderRows(groups.basics)}
-
-          {groups.topics.length > 0 ? (
-            <>
-              <p className="nav-subheading">Topics</p>
-              {renderRows(groups.topics)}
-            </>
-          ) : null}
+          {groupSection("apps", groups.apps)}
+          {groupSection("pinned", groups.pinned)}
+          {groupSection("basics", groups.basics, uncategorizedRow ?? undefined)}
+          {groupSection("topics", groups.topics)}
 
           {categories.length === 0 ? (
             <p className="nav-hint">

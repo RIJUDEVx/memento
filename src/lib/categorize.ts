@@ -347,20 +347,19 @@ const BASIC_NAME_SLUGS = [
 ] as const;
 
 const APP_KEYS = [
-  "selegic",
-  "selegic-cpq",
+  "crm",
+  "doc-gen",
+  "selegic-web",
+  "selegic-internal",
+  "relic",
+  "memento",
   "paperless",
   "cf-ci",
   "diffkit",
   "unwindkit",
-  "relic",
-  "memento",
   "cleanyourtv",
-  "t3-code",
-  "social-automation",
-  "switch-to-classic",
-  "rijudevx",
   "agent-skills",
+  "social-automation",
   "status-page",
 ] as const;
 
@@ -445,9 +444,12 @@ export function groupCategories(categories: readonly Category[]): CategoryGroups
   const apps: Category[] = [];
   const topics: Category[] = [];
   for (const category of categories) {
-    if (isPinnedCategory(category)) pinned.push(category);
+    // Apps & projects render first in the sidebar, so they win over pinning:
+    // a pinned app (e.g. CRM) still lives in Apps, everything else pinned
+    // lands in Go-to.
+    if (isAppCategory(category)) apps.push(category);
+    else if (isPinnedCategory(category)) pinned.push(category);
     else if (isBasicCategory(category)) basics.push(category);
-    else if (isAppCategory(category)) apps.push(category);
     else topics.push(category);
   }
   pinned.sort((a, b) => pinnedOrder(a) - pinnedOrder(b) || byName(a, b));

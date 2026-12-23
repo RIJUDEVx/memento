@@ -18,9 +18,10 @@ export const SETTINGS_KEY = "memento:settings";
 
 export interface AppSettings {
   enabled: boolean;
+  collapsedGroups: string[];
 }
 
-export const DEFAULT_SETTINGS: AppSettings = { enabled: true };
+export const DEFAULT_SETTINGS: AppSettings = { enabled: true, collapsedGroups: [] };
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value)
@@ -108,7 +109,16 @@ export async function markPrunedBookmarksOnly(): Promise<void> {
 export function coerceSettings(value: unknown): AppSettings {
   if (typeof value !== "object" || value === null) return DEFAULT_SETTINGS;
   const raw = value as Record<string, unknown>;
-  return { enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled };
+  const known = ["apps", "pinned", "basics", "topics"];
+  const collapsedGroups = Array.isArray(raw.collapsedGroups)
+    ? raw.collapsedGroups.filter(
+        (item): item is string => typeof item === "string" && known.includes(item),
+      )
+    : [];
+  return {
+    enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_SETTINGS.enabled,
+    collapsedGroups,
+  };
 }
 
 export async function loadSettings(): Promise<AppSettings> {

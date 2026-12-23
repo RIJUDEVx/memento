@@ -142,3 +142,16 @@ was therefore narrowed rather than filtered in the UI:
 - Rendering is windowed: the feed mounts 60 cards at a time and loads more as the
   scroll sentinel approaches. Derived posts cache lowercased search text and link
   hosts, and facet counting parses search terms once per pass.
+
+## Apps-first sidebar amendment (2026-12-23)
+
+The sidebar groups categories as **Apps & projects first**, then Go-to, then Basics,
+then Topics. App shelves use the owner's proper product names grounded in each
+product's own docs: Selegic CRM (entities/fields/layouts, records, reporting, flows,
+CPQ, extension SDK), Doc Gen (templates to DOCX/PDF via web, API, or Salesforce
+embed), Selegic Web (static marketing site), Selegic Internal (internal time
+tracking), plus public projects Relic, Memento, Paperless, and cf-ci. App
+classification follows apps-before-pinned grouping, so CRM lives in Apps even though
+it is also a daily driver. Category editing moved from a pencil button to a
+right-click context menu (Edit, Pin/Unpin, Filter), and sidebar groups collapse with
+persisted state in `memento:settings`.

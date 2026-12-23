@@ -38,7 +38,8 @@ function Popup() {
     setEnabled(next);
     setError(null);
     try {
-      await saveSettings({ enabled: next });
+      const current = await loadSettings().catch(() => ({ enabled: !next, collapsedGroups: [] }));
+      await saveSettings({ ...current, enabled: next });
     } catch {
       setEnabled(previous);
       setError("Could not save. Your setting was not changed.");

@@ -5,6 +5,7 @@ import {
   cleanDomainTerm,
   cleanList,
   derivePosts,
+  isPinnedCategory,
   selectDerived,
 } from "./categorize";
 import { describeSyncError, graphqlErrors, syncSource } from "./sync";
@@ -89,6 +90,7 @@ export interface ArchiveController {
   saveCategory(input: CategoryInput): Promise<void>;
   deleteCategory(id: string): Promise<void>;
   togglePostCategory(postId: string, categoryId: string, assigned: boolean): Promise<void>;
+  toggleCategoryPinned(category: Category): Promise<void>;
   dismissToast(): void;
   ingestContext(queries: Partial<Record<SourceId, QueryDescriptor>>): void;
   ingestPayload(payload: unknown): Promise<void>;
@@ -544,6 +546,23 @@ export function createController(options: ControllerOptions): ArchiveController 
         showToast(
           "error",
           error instanceof Error ? error.message : "Could not delete that category",
+        );
+      }
+    },
+
+    async toggleCategoryPinned(category) {
+      const next: Category = { ...category, pinned: !isPinnedCategory(category) };
+      try {
+        const categories = await backend.upsertCategory(next);
+        store.update({ categories });
+        showToast(
+          "success",
+          next.pinned ? `Pinned “${next.name}” to Go-to` : `Unpinned “${next.name}”`,
+        );
+      } catch (error) {
+        showToast(
+          "error",
+          error instanceof Error ? error.message : "Could not update that category",
         );
       }
     },
