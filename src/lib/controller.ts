@@ -122,6 +122,12 @@ export function createController(options: ControllerOptions): ArchiveController 
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const embeddedSeeds: Partial<Record<SourceId, { ids: string[]; cursor: string | null }>> = {};
+  let visibleCache: {
+    posts: readonly Post[];
+    categories: readonly Category[];
+    queryKey: string;
+    ids: string[];
+  } | null = null;
 
   const notifyPostsChanged = () => {
     try {
@@ -272,6 +278,8 @@ export function createController(options: ControllerOptions): ArchiveController 
             lastError: null,
           });
 
+          let pendingMerged: Post[] | null = null;
+          let syncPageCount = 0;
           const result = await syncSource({
             source,
             query,
@@ -283,13 +291,19 @@ export function createController(options: ControllerOptions): ArchiveController 
               bridge.fetchPage({ id: query.id, name: query.name, variables: request.variables }),
             onPage: async (tweets) => {
               const merged = await backend.merge(source, tweets, now());
-              store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
-              notifyPostsChanged();
+              pendingMerged = merged;
+              syncPageCount += 1;
+              if (syncPageCount % 5 === 0) notifyPostsChanged();
             },
             onProgress: ({ page, found }) => {
               const current = store.getSnapshot().progress;
               if (!current.running) return;
-              store.update({ progress: { ...current, page, found } });
+              const merged = pendingMerged;
+              pendingMerged = null;
+              store.update((state) => ({
+                posts: merged ? mergePostLists(state.posts, merged) : state.posts,
+                progress: { ...current, page, found },
+              }));
             },
           });
 
@@ -348,6 +362,7 @@ export function createController(options: ControllerOptions): ArchiveController 
       if (!disposed) store.update({ progress: IDLE_SYNC_PROGRESS });
     }
 
+    if (syncedAny && !cancelled) notifyPostsChanged();
     if (disposed) return;
     if (cancelled || signal.aborted) {
       showToast("info", "Sync stopped", 2500);
@@ -422,9 +437,23 @@ export function createController(options: ControllerOptions): ArchiveController 
     moveSelection(delta) {
       const state = store.getSnapshot();
       if (state.dialog) return;
-      const visible = selectDerived(derivePosts(state.posts, state.categories), state.query).map(
-        (item) => item.post.id,
-      );
+      const queryKey = JSON.stringify(state.query);
+      if (
+        !visibleCache ||
+        visibleCache.posts !== state.posts ||
+        visibleCache.categories !== state.categories ||
+        visibleCache.queryKey !== queryKey
+      ) {
+        visibleCache = {
+          posts: state.posts,
+          categories: state.categories,
+          queryKey,
+          ids: selectDerived(derivePosts(state.posts, state.categories), state.query).map(
+            (item) => item.post.id,
+          ),
+        };
+      }
+      const visible = visibleCache.ids;
       if (visible.length === 0) return;
       const current = state.selectedPostId ? visible.indexOf(state.selectedPostId) : -1;
       let next: number;

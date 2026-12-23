@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { memo, useCallback } from "react";
 
 import { useAppState, useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
@@ -22,13 +22,7 @@ const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
   { value: "popular", label: "Most liked" },
 ];
 
-export default function Toolbar({
-  facets,
-  visibleCount,
-}: {
-  facets: FacetCounts;
-  visibleCount: number;
-}) {
+function Toolbar({ facets, visibleCount }: { facets: FacetCounts; visibleCount: number }) {
   const controller = useController();
   const { query, categories, progress, syncMeta } = useAppState();
   const selectedCategory =
@@ -206,3 +200,5 @@ export default function Toolbar({
     </header>
   );
 }
+
+export default memo(Toolbar);

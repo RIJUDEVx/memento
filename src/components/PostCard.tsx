@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef } from "react";
+import { memo } from "react";
 
 import { useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
@@ -109,23 +109,9 @@ function PostCard({
   const { post } = derived;
   const assigned = categories.filter((category) => derived.categories.includes(category.id));
   const removed = isRemoved(post);
-  const lastScrolled = useRef<string | null>(null);
-
-  const cardRef = useCallback(
-    (node: HTMLElement | null) => {
-      if (!node) return;
-      if (selected && lastScrolled.current !== post.id) {
-        lastScrolled.current = post.id;
-        node.scrollIntoView({ block: "nearest" });
-      }
-      if (!selected && lastScrolled.current === post.id) lastScrolled.current = null;
-    },
-    [post.id, selected],
-  );
 
   return (
     <article
-      ref={cardRef}
       className={`post-card ${selected ? "is-selected" : ""}`}
       aria-label={`Post by ${post.author.name}`}
       onClick={(event) => {

@@ -154,10 +154,12 @@ export default defineContentScript({
         // `display: none` is set, so detach it while another X page is active.
         detachWindowShortcuts?.();
         detachWindowShortcuts = null;
+        hostObserver?.disconnect();
         ui.shadowHost.remove();
         return;
       }
       if (!document.body.contains(ui.shadowHost)) document.body.prepend(ui.shadowHost);
+      hostObserver?.observe(document, { childList: true });
       if (!detachWindowShortcuts) detachWindowShortcuts = installShortcuts(window, controller);
     };
 
@@ -165,8 +167,8 @@ export default defineContentScript({
       if (mounted || mounting) return;
       mounting = true;
       try {
-        await waitForParsedDocument();
         void startArchive();
+        await waitForParsedDocument();
         if (!ui) {
           ui = await createShadowRootUi<{ root: Root; dispose: () => void }>(ctx, {
             name: "memento-ui",
@@ -199,11 +201,17 @@ export default defineContentScript({
             },
           });
           hostObserver = new MutationObserver(() => {
-            if (mounted && routeActive && ui && !document.body.contains(ui.shadowHost)) {
+            if (
+              mounted &&
+              routeActive &&
+              ui &&
+              document.body &&
+              !document.body.contains(ui.shadowHost)
+            ) {
               document.body.prepend(ui.shadowHost);
             }
           });
-          hostObserver.observe(document, { childList: true, subtree: true });
+          if (routeActive) hostObserver.observe(document, { childList: true });
         }
         ui.mount();
         mounted = true;

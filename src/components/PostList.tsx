@@ -24,7 +24,7 @@ export default function PostList({
   const virtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => 340,
+    estimateSize: (index) => estimatePostHeight(visible[index].post),
     overscan: 6,
     getItemKey: (index) => visible[index].post.id,
   });
@@ -38,14 +38,20 @@ export default function PostList({
   const innerRef = useCallback(
     (node: HTMLUListElement | null) => {
       if (!node || selectedIndex < 0) return;
+      const scrollElement = scrollRef.current;
       const items = virtualizer.getVirtualItems();
-      const first = items[0]?.index ?? -1;
-      const last = items[items.length - 1]?.index ?? -1;
-      if (selectedIndex < first || selectedIndex > last) {
+      const row = items.find((item) => item.index === selectedIndex);
+      let visibleRow = false;
+      if (row && scrollElement) {
+        const viewTop = scrollElement.scrollTop;
+        const viewBottom = viewTop + scrollElement.clientHeight;
+        visibleRow = row.start >= viewTop && row.end <= viewBottom;
+      }
+      if (!visibleRow) {
         virtualizer.scrollToIndex(selectedIndex, { align: "auto" });
       }
     },
-    [selectedIndex, virtualizer],
+    [selectedIndex, scrollRef, virtualizer],
   );
 
   if (state.posts.length === 0) {
@@ -141,4 +147,21 @@ export default function PostList({
       })}
     </ul>
   );
+}
+
+function estimatePostHeight(post: DerivedPost["post"]): number {
+  const text = post.text;
+  const lines = text
+    ? text.split("\n").reduce((sum, part) => sum + Math.max(1, Math.ceil(part.length / 88)), 0)
+    : 0;
+  let height = 118 + lines * 22;
+  if (post.quoted) {
+    const qLines = Math.max(1, Math.ceil((post.quoted.text.length || 1) / 92));
+    height += 74 + qLines * 20;
+    if (post.quoted.media.length > 0) height += 120;
+  }
+  if (post.media.length === 1) height += 270;
+  else if (post.media.length > 1) height += 190;
+  if (post.links.length > 0) height += 34;
+  return Math.min(920, Math.max(190, height + 12));
 }

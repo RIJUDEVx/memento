@@ -1,12 +1,27 @@
-import { useAppState, useController } from "@/components/AppContext";
+import { memo } from "react";
+
+import { useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
 import { formatSyncedAt } from "@/lib/format";
-import type { FacetCounts } from "@/lib/types";
+import type { ArchiveQuery, Category, FacetCounts, SyncMeta, SyncProgress } from "@/lib/types";
 
-export default function Sidebar({ facets }: { facets: FacetCounts }) {
+function Sidebar({
+  facets,
+  query,
+  postCount,
+  categories,
+  syncMeta,
+  progress,
+}: {
+  facets: FacetCounts;
+  query: ArchiveQuery;
+  postCount: number;
+  categories: readonly Category[];
+  syncMeta: SyncMeta | null;
+  progress: SyncProgress;
+}) {
   const controller = useController();
-  const { query, posts, categories, syncMeta, progress } = useAppState();
   const allActive = query.category === "all";
   const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
   const syncError = syncMeta?.bookmarks.lastError ?? null;
@@ -32,7 +47,7 @@ export default function Sidebar({ facets }: { facets: FacetCounts }) {
           >
             <Icon name="bookmark" size={15} />
             <span className="nav-label">All bookmarks</span>
-            <span className="nav-count">{posts.length}</span>
+            <span className="nav-count">{postCount}</span>
           </button>
         </div>
 
@@ -130,3 +145,5 @@ export default function Sidebar({ facets }: { facets: FacetCounts }) {
     </aside>
   );
 }
+
+export default memo(Sidebar);

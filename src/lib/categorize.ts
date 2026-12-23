@@ -50,7 +50,11 @@ export function hostsOf(url: string): string[] {
   }
 }
 
+const hostsCache = new WeakMap<Post, string[]>();
+
 export function postHosts(post: Post): string[] {
+  const cached = hostsCache.get(post);
+  if (cached) return cached;
   const urls = [
     ...post.links.map((link) => link.url),
     ...(post.quoted?.links.map((link) => link.url) ?? []),
@@ -59,25 +63,47 @@ export function postHosts(post: Post): string[] {
   for (const url of urls) {
     for (const host of hostsOf(url)) hosts.add(host);
   }
-  return [...hosts];
+  const result = [...hosts];
+  hostsCache.set(post, result);
+  return result;
+}
+
+interface PreparedCategory {
+  id: string;
+  keywords: string[];
+  authors: string[];
+  domains: string[];
+}
+
+function prepareCategory(category: Category): PreparedCategory {
+  return {
+    id: category.id,
+    keywords: category.keywords.map((keyword) => keyword.toLowerCase()),
+    authors: category.authors.map(cleanAuthorTerm),
+    domains: category.domains.map(cleanDomainTerm),
+  };
 }
 
 function ruleMatch(
-  category: Category,
+  category: PreparedCategory,
   text: string,
   authors: ReadonlySet<string>,
   hosts: readonly string[],
 ): boolean {
-  if (!hasRules(category)) return false;
+  if (
+    category.keywords.length === 0 &&
+    category.authors.length === 0 &&
+    category.domains.length === 0
+  ) {
+    return false;
+  }
   for (const keyword of category.keywords) {
     if (keyword && text.includes(keyword)) return true;
   }
-  for (const author of category.authors) {
-    const handle = cleanAuthorTerm(author);
+  for (const handle of category.authors) {
     if (handle && authors.has(handle)) return true;
   }
-  for (const domain of category.domains) {
-    const wanted = cleanDomainTerm(domain);
+  for (const wanted of category.domains) {
     if (!wanted) continue;
     if (hosts.some((host) => host === wanted || host.endsWith(`.${wanted}`))) return true;
   }
@@ -91,10 +117,16 @@ export function categoryMatches(post: Post, category: Category): boolean {
     post.author.handle.toLowerCase(),
     ...(post.quoted ? [post.quoted.author.handle.toLowerCase()] : []),
   ]);
-  return ruleMatch(category, text, authors, postHosts(post));
+  return ruleMatch(prepareCategory(category), text, authors, postHosts(post));
 }
 
-export function derivePost(post: Post, categories: readonly Category[]): DerivedPost {
+const haystackCache = new WeakMap<Post, string>();
+
+function deriveWithPrepared(
+  post: Post,
+  prepared: readonly PreparedCategory[],
+  known: ReadonlySet<string>,
+): DerivedPost {
   const auto: string[] = [];
   const hidden = new Set(post.hiddenCategories);
   const effective = new Set<string>();
@@ -104,9 +136,7 @@ export function derivePost(post: Post, categories: readonly Category[]): Derived
     ...(post.quoted ? [post.quoted.author.handle.toLowerCase()] : []),
   ]);
   const hosts = postHosts(post);
-  const known = new Set<string>();
-  for (const category of categories) {
-    known.add(category.id);
+  for (const category of prepared) {
     if (ruleMatch(category, text, authors, hosts)) {
       auto.push(category.id);
       if (!hidden.has(category.id)) effective.add(category.id);
@@ -115,24 +145,37 @@ export function derivePost(post: Post, categories: readonly Category[]): Derived
   for (const id of post.manualCategories) {
     if (known.has(id)) effective.add(id);
   }
+  let haystack = haystackCache.get(post);
+  if (!haystack) {
+    haystack = searchText(post).toLowerCase();
+    haystackCache.set(post, haystack);
+  }
   return {
     post,
     autoCategories: auto,
     categories: [...effective],
-    haystack: searchText(post).toLowerCase(),
+    haystack,
     hosts,
   };
+}
+
+export function derivePost(post: Post, categories: readonly Category[]): DerivedPost {
+  const prepared = categories.map(prepareCategory);
+  return deriveWithPrepared(post, prepared, new Set(prepared.map((category) => category.id)));
 }
 
 export function derivePosts(
   posts: readonly Post[],
   categories: readonly Category[],
 ): DerivedPost[] {
-  return posts.map((post) => derivePost(post, categories));
+  const prepared = categories.map(prepareCategory);
+  const known = new Set(prepared.map((category) => category.id));
+  return posts.map((post) => deriveWithPrepared(post, prepared, known));
 }
 
-/** True when the post is no longer in any X History list it was archived from. */
 export function isRemoved(post: Post): boolean {
+  const bookmark = post.sources.bookmarks;
+  if (bookmark) return bookmark.removedAt !== null;
   const states = Object.values(post.sources);
   return states.length > 0 && states.every((state) => state && state.removedAt !== null);
 }
