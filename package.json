@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Keep your X History. A local archive of bookmarks and likes that survives deleted posts, with categories and filters.",
+  "description": "Keep your X Bookmarks. A local archive of bookmarks that survives deleted posts, with categories and filters.",
   "license": "MIT",
   "author": "RIJUDEVx",
   "scripts": {

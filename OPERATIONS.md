@@ -102,7 +102,7 @@ data anywhere as a violation of the core contract, not a routine feature.
 ## Debugging
 
 - **Nothing appears on History:** check the extension loaded without errors, confirm
-  the URL is exactly `/i/history` or `/i/history/likes`, and inspect the console for
+  the URL is exactly `/i/history`, and inspect the console for
   `content.js`/`bridge.js`.
 - **Sync fails:** the toast and the sidebar warning show the stored `lastError`.
   401/403 means X rejected the session — reload while signed in. 404 means X changed

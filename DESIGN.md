@@ -14,18 +14,19 @@ and swatches.
 
 ## Regions
 
-- **Sidebar (256px).** Brand, **History** views (All posts, Bookmarks, Likes), then
+- **Sidebar (256px).** Brand, **Bookmarks** view (All bookmarks), then
   **Categories** (New category button, Uncategorized, each category with its color dot
   and count). Footer carries the last sync time, whether the last sync needs attention,
   shortcut hints and "Stored on this device only".
-- **Top area.** Heading with the active view (`Bookmarks · Design` when both source and
-  category are set) and post count; an edit button when a category is the active view.
+- **Top area.** Heading with the active category (or "All posts" / "Uncategorized")
+  and post count; an edit button when a category is the active view.
   One control row: search box, Author / Media / Sort selects, Removed toggle, Clear
   filters when any facet filter is active, and Sync / Stop.
 - **Sync strip.** Appears under the toolbar only while a sync is running. Shows the
-  current source, page number and found count with an indeterminate bar.
-- **Feed.** Single-column cards capped at 860px wide. Each card is the complete post;
-  there is no separate detail pane, because the archived post is the unit of reading.
+  current page number and found count with an indeterminate bar.
+- **Feed.** Single-column cards capped at 860px wide, rendered in pages of 60 as the
+  reader scrolls. Each card is the complete post; there is no separate detail pane,
+  because the archived post is the unit of reading.
 
 Below 900px the sidebar becomes a horizontal scroll strip at the top and the feed
 scrolls underneath.
@@ -36,9 +37,9 @@ One card answers: who wrote it, when, where it was saved from, what it says, wha
 quotes or links to, and where it is filed.
 
 - **Header:** avatar, display name, verified mark when known, `@handle`, relative time
-  with full timestamp in the title, source pills (Bookmarked / Liked, each marked
-  removed when it no longer appears in that list), and a "No longer on your History"
-  pill when every source is removed. Open-on-X icon button at the far right.
+  with full timestamp in the title, a "Bookmarked" pill (dashed with "removed" when the
+  post is no longer in Bookmarks), and a "No longer in your Bookmarks" pill when
+  removed. Open-on-X icon button at the far right.
 - **Body:** post text with expanded URLs turned into links, a compact quoted-post card
   if present, a media grid (single item 16:9 capped at 360px tall; two to four items in
   a 2-column grid; extra items collapse into a `+N` tile; videos and GIFs show a play

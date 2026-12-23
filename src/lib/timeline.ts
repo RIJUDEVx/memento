@@ -585,11 +585,10 @@ function findKey(value: unknown, key: string, depth = 0): unknown {
   return undefined;
 }
 
-/** Which list a GraphQL timeline response belongs to, judged by its root key. */
+/** Bookmarks is the only History list Memento accepts. */
 export function timelineSource(payload: unknown): SourceId | null {
   if (!isDict(payload)) return null;
   if (isDict(findKey(payload, "bookmark_timeline_v2"))) return "bookmarks";
-  if (isDict(findKey(payload, "favorites_by_time_timeline_v2"))) return "likes";
   return null;
 }
 

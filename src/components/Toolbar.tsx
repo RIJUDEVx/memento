@@ -46,12 +46,10 @@ export default function Toolbar({
     return () => window.removeEventListener(FOCUS_SEARCH_EVENT, focus);
   }, []);
 
-  const titleParts: string[] = [];
-  if (query.source !== "all") titleParts.push(query.source === "bookmarks" ? "Bookmarks" : "Likes");
-  if (query.category === "uncategorized") titleParts.push("Uncategorized");
-  else if (selectedCategory) titleParts.push(selectedCategory.name);
-  const title = titleParts.length > 0 ? titleParts.join(" · ") : "All posts";
-  const hasErrors = Boolean(syncMeta?.bookmarks.lastError || syncMeta?.likes.lastError);
+  let title = "All posts";
+  if (query.category === "uncategorized") title = "Uncategorized";
+  else if (selectedCategory) title = selectedCategory.name;
+  const hasErrors = Boolean(syncMeta?.bookmarks.lastError);
 
   return (
     <header className="toolbar">
@@ -93,7 +91,7 @@ export default function Toolbar({
             type="search"
             className="search-input"
             aria-label="Search posts"
-            placeholder="Search posts, authors, links…"
+            placeholder="Search bookmarks, authors, links…"
             value={query.search}
             onChange={(event) => controller.setQuery({ search: event.target.value })}
             onKeyDown={(event) => {

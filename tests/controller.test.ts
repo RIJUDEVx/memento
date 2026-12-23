@@ -47,7 +47,7 @@ function tweet(id: string, text = `Tweet ${id}`, extra: Partial<PostContent> = {
   };
 }
 
-function archived(content: PostContent, source: "bookmarks" | "likes" = "bookmarks"): Post {
+function archived(content: PostContent, source: "bookmarks" = "bookmarks"): Post {
   return {
     ...content,
     sources: { [source]: { firstSeenAt: 1, lastSeenAt: 1, removedAt: null } },
@@ -192,16 +192,7 @@ function fakeBridge(pages: Record<string, unknown[]>) {
     },
     fetchRoute: async (route) => {
       routeCalls.push(route);
-      const likesQuery: QueryDescriptor = {
-        id: "likesId",
-        name: "likesQuery",
-        variables: { count: 20, cursor: null },
-      };
-      return {
-        ok: true,
-        queries: { likes: likesQuery },
-        payloads: [{ data: { favorites_by_time_timeline_v2: { timeline: { instructions: [] } } } }],
-      };
+      return { ok: true, queries: {}, payloads: [] };
     },
   };
   return { bridge, routeCalls };
@@ -222,7 +213,6 @@ describe("archive controller", () => {
     const { bridge, routeCalls } = fakeBridge({
       "BookmarkTimeline:first": [timelinePayload(["1", "2"], "c2")],
       "BookmarkTimeline:c2": [timelinePayload(["3"], null)],
-      "likesQuery:first": [timelinePayload(["4"], null, "favorites_by_time_timeline_v2")],
     });
     const store = createAppStore({
       ...initialState("/i/history"),
@@ -244,20 +234,18 @@ describe("archive controller", () => {
 
     await controller.sync();
     const state = store.getSnapshot();
-    expect(state.posts.map((post) => post.id).sort()).toEqual(["1", "2", "3", "4", "9"]);
+    expect(state.posts.map((post) => post.id).sort()).toEqual(["1", "2", "3", "9"]);
     expect(state.posts.find((post) => post.id === "9")?.sources.bookmarks?.removedAt).toBe(5000);
     expect(state.posts.find((post) => post.id === "1")?.sources.bookmarks?.removedAt).toBeNull();
-    expect(routeCalls).toEqual(["/i/history/likes"]);
+    expect(routeCalls).toEqual([]);
     expect(state.syncMeta?.bookmarks).toMatchObject({
       complete: true,
       lastSuccessAt: 5000,
       lastError: null,
     });
-    expect(state.syncMeta?.likes).toMatchObject({ complete: true, lastSuccessAt: 5000 });
     expect(state.progress.running).toBe(false);
     expect(state.toast).toMatchObject({ kind: "success" });
     expect(calls).toContain("markRemoved:bookmarks");
-    expect(calls).toContain("markRemoved:likes");
     controller.dispose();
   });
 
@@ -266,13 +254,11 @@ describe("archive controller", () => {
     const { backend } = fakeBackend(seed);
     const { bridge } = fakeBridge({
       "BookmarkTimeline:first": [timelinePayload(["1"], null)],
-      "likesQuery:first": [timelinePayload(["1"], null, "favorites_by_time_timeline_v2")],
     });
     const store = createAppStore({
       ...initialState("/i/history"),
       queries: {
         bookmarks: bookmarkQuery,
-        likes: { id: "likesId", name: "likesQuery", variables: {} },
       },
     });
     const controller = createController({
@@ -284,12 +270,13 @@ describe("archive controller", () => {
       syncDelayMs: 0,
     });
     await controller.init();
-    await controller.ingestPayload(timelinePayload(["8"], null));
+    await controller.ingestPayload(timelinePayload(["8", "1"], null));
     await controller.sync();
     const post8 = store.getSnapshot().posts.find((post) => post.id === "8");
     expect(post8?.sources.bookmarks?.removedAt).toBeNull();
+    expect(store.getSnapshot().syncMeta?.bookmarks.complete).toBe(true);
 
-    // A later complete sync can mark it removed once the embedded page is no longer current.
+    // A later complete sync re-reads X and can mark it removed.
     await controller.sync();
     const post8Later = store.getSnapshot().posts.find((post) => post.id === "8");
     expect(post8Later?.sources.bookmarks?.removedAt).toBe(9000);
@@ -301,11 +288,7 @@ describe("archive controller", () => {
     const { backend, calls } = fakeBackend(seed);
     const bridge: SyncBridge = {
       fetchPage: async () => ({ ok: false, status: 403, error: "Forbidden" }),
-      fetchRoute: async () => ({
-        ok: true,
-        queries: { likes: { id: "likesId", name: "likesQuery", variables: {} } },
-        payloads: [],
-      }),
+      fetchRoute: async () => ({ ok: true, queries: {}, payloads: [] }),
     };
     const store = createAppStore({
       ...initialState("/i/history"),
@@ -336,7 +319,6 @@ describe("archive controller", () => {
       posts: [archived(tweet("1"))],
       meta: {
         bookmarks: { lastAttemptAt: 10, lastSuccessAt: 10, complete: true, lastError: null },
-        likes: { lastAttemptAt: 10, lastSuccessAt: 10, complete: true, lastError: null },
       },
     };
     const { backend, readMeta } = fakeBackend(seed);
@@ -349,13 +331,11 @@ describe("archive controller", () => {
     };
     const { bridge } = fakeBridge({
       "BookmarkTimeline:first": [timelinePayload(["1"], null)],
-      "likesQuery:first": [timelinePayload(["1"], null, "favorites_by_time_timeline_v2")],
     });
     const store = createAppStore({
       ...initialState("/i/history"),
       queries: {
         bookmarks: bookmarkQuery,
-        likes: { id: "likesId", name: "likesQuery", variables: {} },
       },
     });
     const controller = createController({
@@ -393,11 +373,7 @@ describe("archive controller", () => {
         active.cancelSync();
         return { ok: true, payload: timelinePayload(["1"], "c2") };
       },
-      fetchRoute: async () => ({
-        ok: true,
-        queries: { likes: { id: "likesId", name: "likesQuery", variables: {} } },
-        payloads: [],
-      }),
+      fetchRoute: async () => ({ ok: true, queries: {}, payloads: [] }),
     };
     active = createController({
       store,
@@ -422,7 +398,6 @@ describe("archive controller", () => {
       posts: [archived(tweet("1"))],
       meta: {
         bookmarks: { lastAttemptAt: 1000, lastSuccessAt: 1000, complete: true, lastError: null },
-        likes: { lastAttemptAt: 1000, lastSuccessAt: 1000, complete: true, lastError: null },
       },
     };
     const { backend } = fakeBackend(seed);
@@ -431,7 +406,6 @@ describe("archive controller", () => {
       ...initialState("/i/history"),
       queries: {
         bookmarks: bookmarkQuery,
-        likes: { id: "likesId", name: "likesQuery", variables: {} },
       },
     });
     const freshController = createController({
@@ -454,13 +428,11 @@ describe("archive controller", () => {
       ...initialState("/i/history"),
       queries: {
         bookmarks: bookmarkQuery,
-        likes: { id: "likesId", name: "likesQuery", variables: { cursor: null } },
       },
     });
     const { backend: backend2 } = fakeBackend(seed);
     const { bridge: bridge2 } = fakeBridge({
       "BookmarkTimeline:first": [timelinePayload(["1"], null)],
-      "likesQuery:first": [timelinePayload(["1"], null, "favorites_by_time_timeline_v2")],
     });
     const staleController = createController({
       store: stale,
@@ -698,87 +670,6 @@ describe("archive controller", () => {
     expect(store.getSnapshot().query.removedOnly).toBe(false);
     controller.showAllPosts();
     controller.dispose();
-  });
-
-  test("concurrent syncs in two tabs keep each other's source metadata", async () => {
-    const sharedMeta: SyncMeta = structuredClone(EMPTY_SYNC_META);
-    let queue: Promise<unknown> = Promise.resolve();
-    const updateSyncMeta = (source: "bookmarks" | "likes", state: SyncMeta["bookmarks"]) => {
-      const task = queue.then(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 2));
-        sharedMeta[source] = { ...state };
-        return structuredClone(sharedMeta);
-      });
-      queue = task.then(
-        () => undefined,
-        () => undefined,
-      );
-      return task;
-    };
-    const baseBackend: ArchiveBackend = {
-      allPosts: async () => [],
-      merge: async () => [],
-      markRemoved: async () => [],
-      toggleCategory: async () => [],
-      upsertCategory: async () => [],
-      deleteCategory: async () => [],
-      loadCategories: async () => [],
-      loadSyncMeta: async () => structuredClone(sharedMeta),
-      updateSyncMeta,
-    };
-    const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-    const queries = {
-      bookmarks: bookmarkQuery,
-      likes: { id: "likesId", name: "likesQuery" as const, variables: { cursor: null } },
-    };
-    const storeA = createAppStore({ ...initialState("/i/history"), queries });
-    const storeB = createAppStore({ ...initialState("/i/history"), queries });
-    const controllerA = createController({
-      store: storeA,
-      backend: baseBackend,
-      now: () => 200,
-      autoSync: false,
-      delayMs: 0,
-      sleep: async () => {},
-      syncDelayMs: 0,
-      bridge: {
-        fetchRoute: async () => ({ ok: true, queries, payloads: [] }),
-        fetchPage: async (query) => {
-          if (query.name === "BookmarkTimeline") {
-            await delay(20);
-            return { ok: true, payload: timelinePayload([], null) };
-          }
-          return { ok: false, status: 403, error: "Forbidden" };
-        },
-      },
-    });
-    const controllerB = createController({
-      store: storeB,
-      backend: baseBackend,
-      now: () => 100,
-      autoSync: false,
-      sleep: async () => {},
-      syncDelayMs: 0,
-      bridge: {
-        fetchRoute: async () => ({ ok: true, queries, payloads: [] }),
-        fetchPage: async (query) => {
-          if (query.name === "BookmarkTimeline") {
-            await delay(5);
-            return { ok: false, status: 403, error: "Forbidden" };
-          }
-          await delay(40);
-          return {
-            ok: true,
-            payload: timelinePayload([], null, "favorites_by_time_timeline_v2"),
-          };
-        },
-      },
-    });
-    await Promise.all([controllerA.sync(), controllerB.sync()]);
-    expect(sharedMeta.bookmarks).toMatchObject({ complete: true, lastSuccessAt: 200 });
-    expect(sharedMeta.likes).toMatchObject({ complete: true, lastSuccessAt: 100 });
-    controllerA.dispose();
-    controllerB.dispose();
   });
 
   test("notifies other tabs after persisted post changes", async () => {

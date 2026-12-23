@@ -74,7 +74,11 @@ function Shell() {
           <SyncStrip />
         </div>
         <div className="feed-scroll">
-          <PostList visible={visible} />
+          <PostList
+            key={`${state.query.category}|${state.query.search}|${state.query.author}|${state.query.media}|${state.query.removedOnly}|${state.query.sort}`}
+            visible={visible}
+            categories={state.categories}
+          />
         </div>
       </div>
       {state.dialog ? (

@@ -1,6 +1,6 @@
-import { useCallback, useRef } from "react";
+import { memo, useCallback, useRef } from "react";
 
-import { useAppState, useController } from "@/components/AppContext";
+import { useController } from "@/components/AppContext";
 import Icon from "@/components/Icon";
 import MediaGrid from "@/components/MediaGrid";
 import PostCategoryMenu from "@/components/PostCategoryMenu";
@@ -14,7 +14,13 @@ import {
   xPostUrl,
   xProfileUrl,
 } from "@/lib/format";
-import { type MediaItem, type QuotedPost, SOURCE_IDS, type SourceId } from "@/lib/types";
+import {
+  type Category,
+  type MediaItem,
+  type QuotedPost,
+  SOURCE_IDS,
+  type SourceId,
+} from "@/lib/types";
 
 function stop(event: { stopPropagation(): void }): void {
   event.stopPropagation();
@@ -82,23 +88,24 @@ function QuotedMedia({ media }: { media: MediaItem[] }) {
   return <MediaGrid media={media} compact />;
 }
 
-function sourceLabel(source: SourceId): string {
-  return source === "bookmarks" ? "Bookmarked" : "Liked";
+function sourceLabel(_source: SourceId): string {
+  return "Bookmarked";
 }
 
-function sourceIcon(source: SourceId): "bookmark" | "heart" {
-  return source === "bookmarks" ? "bookmark" : "heart";
+function sourceIcon(_source: SourceId): "bookmark" {
+  return "bookmark";
 }
 
-export default function PostCard({
+function PostCard({
   derived,
+  categories,
   selected,
 }: {
   derived: DerivedPost;
+  categories: readonly Category[];
   selected: boolean;
 }) {
   const controller = useController();
-  const { categories } = useAppState();
   const { post } = derived;
   const assigned = categories.filter((category) => derived.categories.includes(category.id));
   const removed = isRemoved(post);
@@ -175,11 +182,7 @@ export default function PostCard({
                 <span
                   key={source}
                   className={`source-pill ${gone ? "is-removed" : ""}`}
-                  title={
-                    gone
-                      ? `No longer in ${source === "bookmarks" ? "Bookmarks" : "Likes"}`
-                      : `Saved from ${source === "bookmarks" ? "Bookmarks" : "Likes"}`
-                  }
+                  title={gone ? "No longer in your Bookmarks" : "Saved from your Bookmarks"}
                 >
                   <Icon name={sourceIcon(source)} size={12} />
                   <span>{sourceLabel(source)}</span>
@@ -187,7 +190,7 @@ export default function PostCard({
                 </span>
               );
             })}
-            {removed ? <span className="removed-pill">No longer on your History</span> : null}
+            {removed ? <span className="removed-pill">No longer in your Bookmarks</span> : null}
           </div>
         </div>
         <a
@@ -254,7 +257,7 @@ export default function PostCard({
               </button>
             </span>
           ))}
-          <PostCategoryMenu derived={derived} />
+          <PostCategoryMenu derived={derived} categories={categories} />
         </div>
         <div className="post-foot-right">
           {post.metrics ? (
@@ -287,3 +290,5 @@ export default function PostCard({
     </article>
   );
 }
+
+export default memo(PostCard);

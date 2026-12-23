@@ -13,6 +13,7 @@ import {
 
 export const CATEGORIES_KEY = "memento:categories";
 export const SYNC_KEY = "memento:sync";
+export const PRUNED_BOOKMARKS_ONLY_KEY = "memento:pruned-likes-v1";
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value)
@@ -85,6 +86,15 @@ export async function loadSyncMeta(): Promise<SyncMeta> {
 
 export async function saveSyncMeta(meta: SyncMeta): Promise<void> {
   await browser.storage.local.set({ [SYNC_KEY]: meta });
+}
+
+export async function hasPrunedBookmarksOnly(): Promise<boolean> {
+  const result = await browser.storage.local.get(PRUNED_BOOKMARKS_ONLY_KEY);
+  return result[PRUNED_BOOKMARKS_ONLY_KEY] === true;
+}
+
+export async function markPrunedBookmarksOnly(): Promise<void> {
+  await browser.storage.local.set({ [PRUNED_BOOKMARKS_ONLY_KEY]: true });
 }
 
 export function onArchiveStorageChanged(

@@ -16,9 +16,16 @@ export interface SyncProgressUpdate {
   found: number;
 }
 
+export interface SyncSeed {
+  ids: readonly string[];
+  cursor: string | null;
+}
+
 export interface SyncSourceOptions {
   source: SourceId;
   query: QueryDescriptor;
+  /** First page already embedded in the History HTML, so it need not be fetched again. */
+  seed?: SyncSeed;
   fetchPage: (request: SyncPageRequest) => Promise<PageFetchResult>;
   onPage?: (tweets: PostContent[]) => void | Promise<void>;
   onProgress?: (progress: SyncProgressUpdate) => void;
@@ -49,7 +56,7 @@ function isRetryable(status: number): boolean {
   return status === 429 || (status >= 500 && status < 600);
 }
 
-function graphqlErrors(payload: unknown): string | null {
+export function graphqlErrors(payload: unknown): string | null {
   if (typeof payload !== "object" || payload === null) return null;
   const errors = (payload as { errors?: unknown }).errors;
   if (!Array.isArray(errors) || errors.length === 0) return null;
@@ -74,6 +81,7 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
   const {
     source,
     query,
+    seed,
     fetchPage,
     onPage,
     onProgress,
@@ -85,9 +93,10 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
 
   const seenIds = new Set<string>();
   const seenCursors = new Set<string>();
-  let cursor: string | null = null;
+  if (seed) for (const id of seed.ids) seenIds.add(id);
+  let cursor: string | null = seed ? seed.cursor : null;
   let pages = 0;
-  let complete = false;
+  let complete = Boolean(seed && cursor === null);
   let softError: string | null = null;
   let unreadableEntries = 0;
 
@@ -108,7 +117,7 @@ export async function syncSource(options: SyncSourceOptions): Promise<SyncSource
     complete: false,
   });
 
-  for (let page = 1; page <= maxPages; page += 1) {
+  for (let page = 1; !complete && page <= maxPages; page += 1) {
     if (signal?.aborted) return cancelled();
     const cursorKey = cursor ?? "first";
     if (seenCursors.has(cursorKey)) {

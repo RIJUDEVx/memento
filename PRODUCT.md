@@ -1,12 +1,12 @@
 # Memento product
 
-Memento is a Chrome extension that archives a person's X History — the posts in their
-Bookmarks and Likes lists at `x.com/i/history` — on their own device, and gives them
-categories, search and filters to find those posts again.
+Memento is a Chrome extension that archives a person's X Bookmarks at
+`x.com/i/history` on their own device, and gives them categories, search and filters
+to find those posts again. It intentionally does not archive Likes.
 
 ## Who it's for
 
-People who use Bookmarks and Likes as a reading list or memory aid. They keep saving
+People who use Bookmarks as a reading list or memory aid. They keep saving
 posts they want to revisit, and they have felt the small loss when a post they saved is
 deleted by its author, unbookmarked, or simply impossible to find among hundreds of
 saved items. They use X in a desktop browser and want a tool that works where they
@@ -39,7 +39,7 @@ page script interfere with the UI. Memento refuses all of them.
    counts change), but manual categories, hidden auto-categories, first-seen time and
    removal history are preserved.
 4. **Removal is information, not deletion.** A post missing from a complete sync is
-   marked removed from that source and kept. Its text remains readable and searchable.
+   marked removed from Bookmarks and kept. Its text remains readable and searchable.
 5. **Categories are cheap to try.** Rules are declarative and evaluated against the
    archive as you type and on every render, so changing a rule re-sorts every existing
    post. Manual choices always override rules for that post.
@@ -48,11 +48,12 @@ page script interfere with the UI. Memento refuses all of them.
 
 ## Current scope
 
-- Replaces `x.com/i/history` and `x.com/i/history/likes` with a Shadow DOM React app.
-- Archives Bookmarks and Likes: author, text (including note tweets), quoted post,
+- Replaces `x.com/i/history` with a Shadow DOM React app.
+- Archives Bookmarks only: author, text (including note tweets), quoted post,
   links, media metadata, timestamps and engagement counts.
-- Syncs every page automatically when stale or on demand; marks posts no longer in a
-  list after a complete sync; clears the mark if a post reappears.
+- Syncs every Bookmarks page automatically when stale or on demand (reusing the
+  page's embedded first page); marks posts no longer bookmarked after a complete sync;
+  clears the mark if a post reappears.
 - Categories with keywords, author and domain rules; manual assignment/removal; color
   and edit; live match preview.
 - Source, category, search, author, media and removed filters; four sort orders;
@@ -63,7 +64,7 @@ page script interfere with the UI. Memento refuses all of them.
 
 - No server, account system, sync across devices, telemetry or analytics.
 - No X password, API token, OAuth flow or credential storage.
-- No reading of other timelines or X pages beyond History.
+- No reading of Likes, other timelines or X pages beyond Bookmarks.
 - No downloading of image or video files in v1 (metadata and links are stored).
 - No public sharing or publishing of archived posts.
 
@@ -72,4 +73,4 @@ page script interfere with the UI. Memento refuses all of them.
 - Optional local media snapshots (photos and video posters) stored in IndexedDB.
 - Import from an X data archive export for history older than the live lists.
 - Export/import of the archive as a JSON file.
-- Saved views combining category, source, search and filters.
+- Saved views combining category, search and filters.

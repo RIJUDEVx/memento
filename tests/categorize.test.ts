@@ -148,10 +148,7 @@ describe("filtering, sorting and facets", () => {
       createdAt: 100,
       firstSeenAt: 1000,
       metrics: { likes: 50, replies: 4, reposts: 10, bookmarks: 9, views: 500 },
-      sources: {
-        bookmarks: { firstSeenAt: 1, lastSeenAt: 1, removedAt: 1 },
-        likes: { firstSeenAt: 2, lastSeenAt: 2, removedAt: null },
-      },
+      sources: { bookmarks: { firstSeenAt: 1, lastSeenAt: 1, removedAt: null } },
       media: [
         {
           id: "m",
@@ -173,7 +170,7 @@ describe("filtering, sorting and facets", () => {
       firstSeenAt: 2000,
       metrics: { likes: 0, replies: 0, reposts: 0, bookmarks: 0, views: 0 },
       links: [{ url: "https://example.com/a", display: "example.com/a", short: "https://t.co/a" }],
-      sources: { likes: { firstSeenAt: 2, lastSeenAt: 2, removedAt: 5 } },
+      sources: { bookmarks: { firstSeenAt: 2, lastSeenAt: 2, removedAt: 5 } },
     }),
   ];
   const derived = posts.map((p) => derivePost(p, [design, ai]));
@@ -182,10 +179,9 @@ describe("filtering, sorting and facets", () => {
     return { ...DEFAULT_QUERY, ...overrides };
   }
 
-  test("filters by source, category, uncategorized, author, media, removed and search", () => {
+  test("filters by category, uncategorized, author, media, removed and search", () => {
     const ids = (q: ArchiveQuery) => selectDerived(derived, q).map((item) => item.post.id);
-    expect(ids(query({ source: "all" }))).toEqual(["1", "3", "2"]);
-    expect(ids(query({ source: "likes" }))).toEqual(["3", "2"]);
+    expect(ids(query())).toEqual(["1", "3", "2"]);
     expect(ids(query({ category: "design" }))).toEqual(["1"]);
     expect(ids(query({ category: "uncategorized" }))).toEqual(["3"]);
     expect(ids(query({ author: "grace" }))).toEqual(["2"]);
@@ -213,18 +209,14 @@ describe("filtering, sorting and facets", () => {
   });
 
   test("facet counts respect other filters but not their own", () => {
-    const facets = facetCounts(derived, query({ source: "likes" }));
-    expect(facets.categories).toEqual({ ai: 1 });
+    const facets = facetCounts(derived, query({ category: "design" }));
+    expect(facets.categories).toEqual({ design: 1, ai: 1 });
     expect(facets.uncategorized).toBe(1);
-    expect(facets.sources).toEqual({ bookmarks: 2, likes: 2 });
-    expect(facets.authors.map((a) => [a.handle, a.count])).toEqual([
-      ["grace", 1],
-      ["lin", 1],
-    ]);
-    expect(facets.total).toBe(2);
+    expect(facets.authors.map((a) => [a.handle, a.count])).toEqual([["ada", 1]]);
+    expect(facets.total).toBe(1);
 
     const searchFacets = facetCounts(derived, query({ search: "design" }));
     expect(searchFacets.categories).toEqual({ design: 1 });
-    expect(searchFacets.sources).toEqual({ bookmarks: 1, likes: 0 });
+    expect(searchFacets.uncategorized).toBe(0);
   });
 });

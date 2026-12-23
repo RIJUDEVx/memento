@@ -7,7 +7,7 @@ import {
   derivePosts,
   selectDerived,
 } from "./categorize";
-import { describeSyncError, syncSource } from "./sync";
+import { describeSyncError, graphqlErrors, syncSource } from "./sync";
 import { parseTimelinePayload, timelineSource } from "./timeline";
 import {
   type ArchiveQuery,
@@ -93,7 +93,7 @@ export interface ArchiveController {
   dispose(): void;
 }
 
-const DEFAULT_STALE_MS = 5 * 60 * 1000;
+const DEFAULT_STALE_MS = 60 * 60 * 1000;
 
 function defaultId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -121,7 +121,7 @@ export function createController(options: ControllerOptions): ArchiveController 
   let toastSeq = 0;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  const embeddedSeenIds: Partial<Record<SourceId, Set<string>>> = {};
+  const embeddedSeeds: Partial<Record<SourceId, { ids: string[]; cursor: string | null }>> = {};
 
   const notifyPostsChanged = () => {
     try {
@@ -153,13 +153,23 @@ export function createController(options: ControllerOptions): ArchiveController 
   const ingestPayload = async (payload: unknown): Promise<void> => {
     const source = timelineSource(payload);
     if (!source) return;
-    const { tweets } = parseTimelinePayload(payload);
-    if (tweets.length === 0) return;
-    const embedded = embeddedSeenIds[source] ?? new Set<string>();
-    for (const tweet of tweets) embedded.add(tweet.id);
-    embeddedSeenIds[source] = embedded;
+    const parsed = parseTimelinePayload(payload);
+    if (!parsed.recognized) return;
+    const existing = embeddedSeeds[source];
+    const ids = new Set(existing?.ids ?? []);
+    for (const tweet of parsed.tweets) ids.add(tweet.id);
+    for (const id of parsed.unparsedTweetIds) ids.add(id);
+    if (parsed.unparsedEntries > 0 || graphqlErrors(payload) !== null) {
+      delete embeddedSeeds[source];
+    } else {
+      embeddedSeeds[source] = {
+        ids: [...ids],
+        cursor: parsed.cursor ?? existing?.cursor ?? null,
+      };
+    }
+    if (parsed.tweets.length === 0) return;
     try {
-      const merged = await backend.merge(source, tweets, now());
+      const merged = await backend.merge(source, parsed.tweets, now());
       store.update((state) => ({ posts: mergePostLists(state.posts, merged) }));
       notifyPostsChanged();
     } catch {
@@ -231,7 +241,7 @@ export function createController(options: ControllerOptions): ArchiveController 
           cancelled = true;
           break;
         }
-        const label = source === "bookmarks" ? "Bookmarks" : "Likes";
+        const label = "Bookmarks";
         let attemptAt: number | null = null;
         store.update({
           progress: { running: true, source, page: 0, found: 0, message: `Syncing ${label}…` },
@@ -265,6 +275,7 @@ export function createController(options: ControllerOptions): ArchiveController 
           const result = await syncSource({
             source,
             query,
+            seed: embeddedSeeds[source],
             signal,
             delayMs: options.syncDelayMs ?? 350,
             sleep: options.sleep,
@@ -295,13 +306,15 @@ export function createController(options: ControllerOptions): ArchiveController 
 
           if (result.ok && result.complete) {
             const finishedAt = now();
-            const seen = new Set(result.seenIds);
-            const embedded = embeddedSeenIds[source];
-            if (embedded) for (const id of embedded) seen.add(id);
-            const removed = await backend.markRemoved(source, [...seen], finishedAt, attemptAt);
+            const removed = await backend.markRemoved(
+              source,
+              result.seenIds,
+              finishedAt,
+              attemptAt,
+            );
             store.update((state) => ({ posts: mergePostLists(state.posts, removed) }));
             notifyPostsChanged();
-            delete embeddedSeenIds[source];
+            delete embeddedSeeds[source];
             await persistSourceState(source, {
               lastAttemptAt: attemptAt,
               lastSuccessAt: finishedAt,
@@ -397,7 +410,7 @@ export function createController(options: ControllerOptions): ArchiveController 
     showAllPosts() {
       const state = store.getSnapshot();
       store.update({
-        query: { ...state.query, source: "all", category: "all" },
+        query: { ...state.query, category: "all" },
         selectedPostId: null,
       });
     },

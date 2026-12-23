@@ -1,8 +1,8 @@
 # Memento — agent rulebook
 
 Memento is a Chrome extension (Manifest V3, built with WXT) that replaces X's History
-page (`x.com/i/history` and `x.com/i/history/likes`) with a local archive of the posts
-in Bookmarks and Likes, plus rules-based categories, filters and search. Read
+page (`x.com/i/history`) with a local archive of the Bookmarks posts,
+plus rules-based categories, filters and search. Likes are not archived. Read
 [README.md](README.md) for setup and the codebase map and [GLOSSARY.md](GLOSSARY.md) for
 the vocabulary.
 
@@ -89,8 +89,8 @@ Path alias `@/*` maps to `./src/*`.
   the signal; never trust post payloads over the channel.
 - **Background validation.** Every runtime message goes through `isArchiveRequest`;
   every window message goes through `isUiMessage`/`isQueryDescriptor`/`isXRoute`.
-  Keep allowed GraphQL operations limited to `BookmarkTimeline` and `likesQuery` and
-  routes to `/i/history` and `/i/history/likes`.
+  Keep the allowed GraphQL operation limited to `BookmarkTimeline` and the route to
+  `/i/history`. Never add a Likes fetch.
 - **Removal semantics.** Only a complete sync (`result.ok && result.complete`) may call
   `markRemoved`, passing the sync's start time so posts another sync touched at or after
   that time are left alone. Failed, cancelled, capped, error-bearing or partially
@@ -106,10 +106,10 @@ Path alias `@/*` maps to `./src/*`.
 Memento is local-only. It has no backend, telemetry, analytics, remote config or remote
 code. Permitted network traffic:
 
-1. `bridge.content.ts` fetches the current origin's `/i/history` or `/i/history/likes`
-   HTML with the browser session to read X's embedded stream scripts.
-2. `bridge.content.ts` fetches `https://api.x.com/graphql/<id>/BookmarkTimeline` and
-   `.../likesQuery` with the existing x.com session cookie, public web bearer and the
+1. `bridge.content.ts` fetches the current origin's `/i/history` HTML with the
+   browser session to read X's embedded stream scripts.
+2. `bridge.content.ts` fetches `https://api.x.com/graphql/<id>/BookmarkTimeline`
+   with the existing x.com session cookie, public web bearer and the
    `ct0` cookie read from `document.cookie` at request time. No credential is written
    to storage or sent anywhere else.
 
@@ -134,7 +134,7 @@ real account.
 ## Do not
 
 - Add authentication, login, tokens, backend, analytics or telemetry.
-- Add network requests outside the permitted two above.
+- Add network requests outside the permitted two above (no Likes requests).
 - Read or store cookies/credentials beyond reading `ct0` in the bridge at request time.
 - Inject post HTML or bypass React text rendering.
 - Open IndexedDB from the content script or shove posts into `chrome.storage.local`.

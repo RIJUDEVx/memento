@@ -93,7 +93,7 @@ export const demoPosts: Post[] = [
     quoted: null,
     metrics: { likes: 420, replies: 18, reposts: 51, bookmarks: 96, views: 31_000 },
     sources: {
-      likes: { firstSeenAt: now - 6 * hour, lastSeenAt: now - 6 * hour, removedAt: null },
+      bookmarks: { firstSeenAt: now - 6 * hour, lastSeenAt: now - 6 * hour, removedAt: null },
     },
     manualCategories: [],
     hiddenCategories: [],
@@ -119,7 +119,6 @@ export const demoPosts: Post[] = [
     metrics: { likes: 3120, replies: 88, reposts: 402, bookmarks: 911, views: 410_000 },
     sources: {
       bookmarks: { firstSeenAt: now - 25 * hour, lastSeenAt: now - hour, removedAt: null },
-      likes: { firstSeenAt: now - 25 * hour, lastSeenAt: now - hour, removedAt: null },
     },
     manualCategories: [],
     hiddenCategories: [],
@@ -179,7 +178,11 @@ export const demoPosts: Post[] = [
     },
     metrics: { likes: 1560, replies: 64, reposts: 190, bookmarks: 720, views: 96_000 },
     sources: {
-      likes: { firstSeenAt: now - 3 * 24 * hour, lastSeenAt: now - 3 * 24 * hour, removedAt: null },
+      bookmarks: {
+        firstSeenAt: now - 3 * 24 * hour,
+        lastSeenAt: now - 3 * 24 * hour,
+        removedAt: null,
+      },
     },
     manualCategories: [],
     hiddenCategories: [],
@@ -265,7 +268,7 @@ export const demoPosts: Post[] = [
     quoted: null,
     metrics: { likes: 1130, replies: 39, reposts: 176, bookmarks: 540, views: 68_000 },
     sources: {
-      likes: {
+      bookmarks: {
         firstSeenAt: now - 14 * 24 * hour,
         lastSeenAt: now - 14 * 24 * hour,
         removedAt: null,
@@ -311,12 +314,6 @@ export const demoCategories: Category[] = [
 
 export const demoMeta: SyncMeta = {
   bookmarks: {
-    lastAttemptAt: now - 12 * 60_000,
-    lastSuccessAt: now - 12 * 60_000,
-    complete: true,
-    lastError: null,
-  },
-  likes: {
     lastAttemptAt: now - 12 * 60_000,
     lastSuccessAt: now - 12 * 60_000,
     complete: true,

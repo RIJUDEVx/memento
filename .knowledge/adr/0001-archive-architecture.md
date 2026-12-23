@@ -7,7 +7,7 @@
 
 Memento needs to build its first version as a Chrome Manifest V3 extension for
 `x.com/i/history`, using the repo setup patterned on Relic (WXT, React 19, Shadow DOM,
-Bun tests/checks). It must archive posts from Bookmarks and Likes so they stay readable
+Bun tests/checks). It must archive posts from Bookmarks so they stay readable
 after removal, and support rules-based categories with fast filtering.
 
 X's History pages are TanStack Start pages. They embed their first GraphQL page in
@@ -21,9 +21,9 @@ never store credentials, add a backend, or depend on page CSS.
    - `bridge.content.ts` runs in the MAIN world at `document_start`. It captures X's
      inline stream scripts, parses descriptors and payloads without executing code
      (`src/lib/tsr.ts`), follows client-side navigation, and answers two validated UI
-     requests: fetch a page for the `BookmarkTimeline`/`likesQuery` descriptor, or fetch
+     requests: fetch a page for the `BookmarkTimeline`/ descriptor, or fetch
      a History route's HTML and inspect its embedded scripts. All GraphQL calls go to
-     the fixed `api.x.com` endpoint for those two operation names using the page's
+     the fixed `api.x.com` endpoint for `BookmarkTimeline` using the page's
      existing session cookie, the public web bearer constant, and the `ct0` cookie read
      at call time. No credentials are persisted.
    - `content.tsx` runs in the isolated world. It replaces X's page on exact History
@@ -41,13 +41,13 @@ never store credentials, add a backend, or depend on page CSS.
 
 3. **Sync reads descriptors from the page, never hard-coded query ids.** X's GraphQL
    ids change with deploys. The bridge extracts `id`, `name` and `variables` from the
-   page stream; when a second source's descriptor is missing, the bridge fetches the
+   page stream; when the descriptor is missing, the bridge fetches the
    other History route HTML and parses its stream. Pagination pauses 350ms between
    pages, retries once on 429/5xx, and stops at an empty page, a missing cursor, a
    repeated cursor, cancellation or a 400-page cap.
 
 4. **Removal is derived only from a complete sync.** A complete pagination pass calls
-   `markRemoved(source, seenIds)`: archived posts of that source not in `seenIds` get
+   `markRemoved(source, seenIds)`: archived posts not in `seenIds` get
    `removedAt`. Reappearing posts clear it. Failed, cancelled or capped runs never mark
    removal.
 
@@ -68,7 +68,7 @@ never store credentials, add a backend, or depend on page CSS.
 ## Consequences
 
 - The bridge is MAIN-world code with page-level fetch capability; its surface is kept
-  small and validated (two operation names, two routes, no arbitrary URLs).
+  small and validated (one operation name, one route, no arbitrary URLs).
 - X can change its GraphQL shape or operation names; the parser and stream reader are
   pure, tested modules, and failures surface as plain-language sync errors rather than
   data loss.
@@ -123,3 +123,22 @@ without altering the architecture above:
   act on the card; Escape in search only clears; Cmd/Ctrl+K closes a dialog and focuses
   search; the sidebar shows a failed first sync; a rejected category upsert keeps the
   dialog open.
+
+## Bookmarks-only amendment (2026-12-23)
+
+The original combined Bookmarks and Likes syncs. The product owner then required a
+clean bookmarks-only archive and asked for no unnecessary pressure on X. The design
+was therefore narrowed rather than filtered in the UI:
+
+- `SourceId` is only `"bookmarks"`. The bridge allows only `BookmarkTimeline` and
+  `/i/history`; `timelineSource()` rejects every other timeline shape as a fetchable
+  source. Likes are neither fetched nor stored.
+- The background runs a one-time `archive:prune-legacy` cleanup on startup (guarded by
+  `memento:pruned-likes-v1`): likes-only records are deleted, legacy likes state is
+  stripped from bookmarked posts, and stored sync metadata is rewritten bookmarks-only.
+- Sync is seeded from the History page already embedded in the page. Its post ids and
+  bottom cursor replace the first GraphQL request; only later pages are fetched. Auto
+  sync is hourly rather than five-minute, still with the 350ms page pause and one retry.
+- Rendering is windowed: the feed mounts 60 cards at a time and loads more as the
+  scroll sentinel approaches. Derived posts cache lowercased search text and link
+  hosts, and facet counting parses search terms once per pass.

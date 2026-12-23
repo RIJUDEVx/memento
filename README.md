@@ -3,10 +3,11 @@
 [![CI](https://github.com/RIJUDEVx/memento/actions/workflows/ci.yml/badge.svg)](https://github.com/RIJUDEVx/memento/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Keep your X History.** Memento is a Chrome extension that archives the posts from
-[x.com/i/history](https://x.com/i/history) — your Bookmarks and Likes — on your own
-device, so they stay readable after they disappear from X. It adds rules-based
-categories, manual shelves, search and filters so you can actually find things again.
+**Keep your X Bookmarks.** Memento is a Chrome extension that archives only your
+Bookmarks from [x.com/i/history](https://x.com/i/history) on your own device, so they
+stay readable after they disappear from X. It adds rules-based categories, manual
+shelves, search and filters so you can actually find things again. Likes are never
+fetched, stored or shown.
 
 | Light                                                 | Dark                                                |
 | ----------------------------------------------------- | --------------------------------------------------- |
@@ -17,37 +18,39 @@ uses the X session already in your browser, and keeps everything in local browse
 
 ## Why Memento
 
-- **Posts outlive the list.** Bookmarks and Likes are pointers until something is
-  unbookmarked, unliked or deleted. Memento stores a copy of the post — author, text,
-  quoted post, links, media metadata and engagement counts — the first time it sees it.
-  A later sync that no longer finds a post marks it **removed** instead of dropping it.
+- **Posts outlive the list.** A bookmark is a pointer until the post is unbookmarked
+  or deleted. Memento stores a copy of the post — author, text, quoted post, links,
+  media metadata and engagement counts — the first time it sees it. A later sync that
+  no longer finds a post marks it **removed** instead of dropping it.
 - **Categories that sort themselves.** A category can have keywords, authors and link
   domains. Any match files a post automatically, including quoted text and authors.
   You can also add or remove any post by hand; manual choices win over rules.
-- **Built for getting through a list.** A category rail with live counts, source
-  Bookmarks/Likes views, full-text search across text and links, author and media
-  filters, a removed-only view, sort options and single-key keyboard navigation.
+- **Built for getting through a list.** A category rail with live counts, full-text
+  search across text and links, author and media filters, a removed-only view, sort
+  options and single-key keyboard navigation. The feed renders in pages of 60 as you
+  scroll, so large archives stay responsive.
 - **Local by construction.** The archive lives in IndexedDB on the extension's own
   origin, categories in `chrome.storage.local`, and nothing is sent anywhere except
   read-only requests to X for your own History.
 
 ## What it does today
 
-- **Takes over History.** Opening `x.com/i/history` or `x.com/i/history/likes` hides
+- **Takes over History.** Opening `x.com/i/history` hides
   X's page and renders Memento in a Shadow DOM. Other X pages are untouched; X's own
   client-side navigation is followed so Memento only appears on History.
-- **Syncs your lists.** Memento reads the first page X already embedded in the page
-  and paginates the rest of `BookmarkTimeline` and `likesQuery` using your signed-in
-  session, with a short pause between pages, one retry on rate-limit/server errors and
-  a Stop button. Sync runs automatically when the archive is empty or older than five
-  minutes; the **Sync** button always runs it on demand.
-- **Survives removal.** After a complete sync of a source, any archived post that no
-  longer appears in that list gets `removed`. It stays in the archive, keeps its text
+- **Syncs your Bookmarks.** Memento reads the first page X already embedded in the
+  page and, when that page has a next cursor, paginates only the remaining
+  `BookmarkTimeline` pages using your signed-in session. It never requests Likes
+  or any other timeline. Pages are paused briefly between requests, with one retry on
+  rate-limit/server errors and a Stop button. Automatic sync runs when the archive is
+  empty or older than an hour; **Sync** always runs it on demand.
+- **Survives removal.** After a complete Bookmarks sync, any archived post that no
+  longer appears in Bookmarks gets `removed`. It stays in the archive, keeps its text
   and categories, and is reachable through the **Removed** filter. If a post reappears
   later, the removal mark clears. Failed, cancelled, unrecognised, error-bearing or
   looping responses never count as complete; entries Memento cannot parse still protect
   their post when their id is readable, and an unreadable entry leaves the run
-  incomplete. The embedded first page counts as seen in a source's first complete sync,
+  incomplete. The embedded first page seeds the sync (ids and cursor), so it is not fetched again,
   and a post another tab saved while a sync was running is never marked removed by that
   older run. A deleted quoted post keeps the copy archived earlier.
 - **Categorizes.** Create named, colored categories with optional auto-sort rules:
@@ -60,10 +63,9 @@ uses the X session already in your browser, and keeps everything in local browse
   - Rules are OR-ed: any match files the post. Removing an auto-assigned category from
     one post hides it for that post only. The category dialog previews how many archived
     posts match as you type.
-- **Filters and sorts.** Source (All, Bookmarks, Likes), category or Uncategorized,
-  search, author, media type (has media, video/GIF, photo, links, text only), removed
-  only, and sort by newest, oldest, recently archived or most liked. Sidebar counts
-  respect the other active filters.
+- **Filters and sorts.** Category or Uncategorized, search, author, media type (has
+  media, video/GIF, photo, links, text only), removed only, and sort by newest, oldest,
+  recently archived or most liked. Sidebar counts respect the other active filters.
 - **Keyboard-first.** `/` or `⌘K`/`Ctrl+K` focuses search, `j`/`k` or arrow keys move
   through posts, `c` opens the new-category dialog (attached to the selected post when
   there is one), `o` or `Enter` opens the selected post on X, `Esc` clears the current
@@ -180,23 +182,23 @@ extension is split across two worlds:
 
 1. **`bridge.content.ts` (MAIN world, `document_start`)** keeps a reference to X's
    inline stream scripts as they are inserted (X deletes them after running), reads the
-   `BookmarkTimeline` / `likesQuery` descriptors and first-page payloads without running
+   the `BookmarkTimeline` descriptor and first-page payloads without running
    any code, and watches client-side navigation. It answers two messages from the UI:
-   fetch the next GraphQL page, or fetch `/i/history` / `/i/history/likes` HTML and read
-   its embedded descriptors. GraphQL calls go to the fixed `api.x.com` endpoint for the
-   two allowed operations using the page's existing session cookie and the same public
+   fetch the next GraphQL page, or fetch `/i/history` HTML and read its embedded descriptor. GraphQL calls go to the
+   fixed `api.x.com` endpoint for the one allowed operation using the page's existing session cookie and the same public
    web bearer and CSRF token the page uses. Nothing is stored from those requests.
 2. **`content.tsx` (isolated world)** mounts the React app in a Shadow Root and
-   registers the bridge protocol. On a History path it hides X's page before first paint
+   registers the bridge protocol. On `/i/history` it hides X's page before first paint
    with a tiny host stylesheet, waits for the document, then hands control to the
    controller.
 3. **`controller.ts`** hydrates from the background archive, ingests the embedded
-   first page, and runs `syncSource()` over Bookmarks and Likes. Parsed tweets go to the
-   background worker in batches; the worker merges them with IndexedDB, preserving
-   manual categories and removal state.
+   first page, seeds that page's ids and next cursor into the sync, and runs
+   `syncSource()` for Bookmarks only. Parsed tweets go to the background worker in
+   batches; the worker merges them with IndexedDB, preserving manual categories and
+   removal state.
 4. **`background.ts`** runs the only archive service that touches IndexedDB. It
    validates every message and serializes `all`, `merge`, `mark-removed`,
-   `toggle-category`, per-source sync metadata updates and the category
+   `toggle-category`, per-source (Bookmarks) sync metadata updates and the category
    `upsert`/`delete` read-modify-write on `chrome.storage.local`. Each database mutation
    reads and writes inside one readwrite transaction, and storage failures are reported
    back instead of being swallowed, so concurrent merges, syncs and category clicks
@@ -223,8 +225,11 @@ next Sync.
   authors, links and media metadata (URLs, posters, alt text), but does not download
   image or video bytes. Text stays readable after removal; media loads from X's CDN
   while X still serves it. Local media snapshots are a natural next step.
-- **History is the scope.** Memento archives posts from the Bookmarks and Likes lists on
-  `x.com/i/history`; it does not archive other timelines or search results.
+- **Bookmarks are the scope.** Memento archives only posts from the Bookmarks list on
+  `x.com/i/history`; it does not fetch or store Likes, other timelines or search
+  results. Existing archives from the one-time combined build are pruned on upgrade:
+  likes-only posts are deleted and leftover likes source state is stripped from posts
+  that are also bookmarked.
 - **X can change.** X's internal GraphQL shape is read from the page; if X changes its
   fields or operation names, parsing or sync can break until updated. The reader and
   parser are covered by unit tests and a live page capture path.

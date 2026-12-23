@@ -3,11 +3,10 @@ import type { QueryDescriptor, SourceId } from "./types";
 export const UI_CHANNEL = "memento-ui";
 export const BRIDGE_CHANNEL = "memento-bridge";
 
-export type XRoute = "/i/history" | "/i/history/likes";
+export type XRoute = "/i/history";
 
 export const ROUTE_FOR_SOURCE: Record<SourceId, XRoute> = {
   bookmarks: "/i/history",
-  likes: "/i/history/likes",
 };
 
 export type BridgeToUi =
@@ -37,7 +36,7 @@ export type UiToBridge =
   | { channel: typeof UI_CHANNEL; type: "fetch-page"; requestId: string; query: QueryDescriptor }
   | { channel: typeof UI_CHANNEL; type: "fetch-route"; requestId: string; route: XRoute };
 
-const ALLOWED_OPERATIONS = new Set(["BookmarkTimeline", "likesQuery"]);
+const ALLOWED_OPERATIONS = new Set(["BookmarkTimeline"]);
 
 export function isQueryDescriptor(value: unknown): value is QueryDescriptor {
   if (typeof value !== "object" || value === null) return false;
@@ -54,7 +53,7 @@ export function isQueryDescriptor(value: unknown): value is QueryDescriptor {
 }
 
 export function isXRoute(value: unknown): value is XRoute {
-  return value === "/i/history" || value === "/i/history/likes";
+  return value === "/i/history";
 }
 
 export function isBridgeMessage(value: unknown): value is BridgeToUi {

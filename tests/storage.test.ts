@@ -58,7 +58,6 @@ describe("category storage", () => {
   test("sync metadata reads and writes also reject on storage errors", async () => {
     const meta = {
       bookmarks: { lastAttemptAt: 1, lastSuccessAt: 2, complete: true, lastError: null },
-      likes: { lastAttemptAt: null, lastSuccessAt: null, complete: false, lastError: null },
     };
     stored = { "memento:sync": meta };
     expect(await loadSyncMeta()).toEqual(meta);

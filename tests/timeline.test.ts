@@ -278,7 +278,7 @@ describe("parseTimelinePayload", () => {
     expect(timelineSource(payload)).toBe("bookmarks");
   });
 
-  test("reads likes timelines, modules and deduplicates tweets", () => {
+  test("parses timeline modules and deduplicates tweets, while ignoring Likes as a source", () => {
     const likes = {
       data: {
         user_result_by_rest_id: {
@@ -344,7 +344,7 @@ describe("parseTimelinePayload", () => {
     const page = parseTimelinePayload(likes);
     expect(page.tweets.map((t) => t.id)).toEqual(["1", "2"]);
     expect(page.cursor).toBeNull();
-    expect(timelineSource(likes)).toBe("likes");
+    expect(timelineSource(likes)).toBeNull();
   });
 
   test("splits plain-text URL fallback and removes media placeholders by literal match", () => {
