@@ -22,6 +22,45 @@ export function jsonByteLength(value: unknown): number {
   }
 }
 
+const postByteCache = new WeakMap<
+  Post,
+  { total: number; quoted: number; media: number; links: number }
+>();
+
+function getPostByteSizes(post: Post): {
+  total: number;
+  quoted: number;
+  media: number;
+  links: number;
+} {
+  const cached = postByteCache.get(post);
+  if (cached) return cached;
+  const sizes = {
+    total: jsonByteLength(post),
+    quoted: post.quoted ? jsonByteLength(post.quoted) : 0,
+    media: post.media.length > 0 ? jsonByteLength(post.media) : 0,
+    links: post.links.length > 0 ? jsonByteLength(post.links) : 0,
+  };
+  postByteCache.set(post, sizes);
+  return sizes;
+}
+
+/**
+ * Fast incremental archive byte estimate using per-post cached sizes so sync
+ * pages only serialize newly arrived posts instead of the entire archive.
+ */
+export function estimateArchiveBytes(
+  posts: readonly Post[],
+  categories: readonly Category[],
+  syncMeta: SyncMeta | null,
+): number {
+  let bytes = jsonByteLength(categories) + (syncMeta ? jsonByteLength(syncMeta) : 0);
+  for (let i = 0; i < posts.length; i += 1) {
+    bytes += getPostByteSizes(posts[i]).total;
+  }
+  return bytes;
+}
+
 export interface StorageBreakdown {
   textAndMetaBytes: number;
   quotedBytes: number;
@@ -151,19 +190,18 @@ export function computeArchiveAnalytics(
 
   const monthlyMap = new Map<string, number>();
   const domainMap = new Map<string, number>();
-  const postSizes: LargestPostEntry[] = [];
+  const topSizes: Array<{ post: Post; bytes: number; removed: boolean }> = [];
+  const monthDate = new Date(0);
 
   for (const item of derived) {
     const { post } = item;
-    const totalPostBytes = jsonByteLength(post);
+    const sizes = getPostByteSizes(post);
+    const totalPostBytes = sizes.total;
     postsBytes += totalPostBytes;
 
-    const qBytes = post.quoted ? jsonByteLength(post.quoted) : 0;
-    const mBytes = post.media.length > 0 ? jsonByteLength(post.media) : 0;
-    const lBytes = post.links.length > 0 ? jsonByteLength(post.links) : 0;
-    quotedBytes += qBytes;
-    mediaMetaBytes += mBytes;
-    linksBytes += lBytes;
+    quotedBytes += sizes.quoted;
+    mediaMetaBytes += sizes.media;
+    linksBytes += sizes.links;
 
     const gone = isRemoved(post);
     if (gone) removed += 1;
@@ -182,7 +220,10 @@ export function computeArchiveAnalytics(
     if (post.firstSeenAt > newestSavedAt) newestSavedAt = post.firstSeenAt;
 
     if (Number.isFinite(post.createdAt) && post.createdAt > 0) {
-      const key = new Date(post.createdAt).toISOString().slice(0, 7);
+      monthDate.setTime(post.createdAt);
+      const y = monthDate.getUTCFullYear();
+      const m = monthDate.getUTCMonth() + 1;
+      const key = m < 10 ? `${y}-0${m}` : `${y}-${m}`;
       monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + 1);
     }
 
@@ -190,19 +231,29 @@ export function computeArchiveAnalytics(
       domainMap.set(host, (domainMap.get(host) ?? 0) + 1);
     }
 
-    postSizes.push({
-      id: post.id,
-      handle: post.author.handle,
-      name: post.author.name,
-      bytes: totalPostBytes,
-      url: xPostUrl(post.author.handle, post.id),
-      createdAt: post.createdAt,
-      textPreview: previewText(post.text),
-      removed: gone,
-    });
+    if (topSizes.length < 5) {
+      topSizes.push({ post, bytes: totalPostBytes, removed: gone });
+      topSizes.sort((a, b) => b.bytes - a.bytes);
+    } else if (totalPostBytes > topSizes[4].bytes) {
+      topSizes[4] = { post, bytes: totalPostBytes, removed: gone };
+      for (let j = 4; j > 0 && topSizes[j].bytes > topSizes[j - 1].bytes; j -= 1) {
+        const tmp = topSizes[j];
+        topSizes[j] = topSizes[j - 1];
+        topSizes[j - 1] = tmp;
+      }
+    }
   }
 
-  postSizes.sort((a, b) => b.bytes - a.bytes);
+  const largestPosts: LargestPostEntry[] = topSizes.map(({ post, bytes, removed: gone }) => ({
+    id: post.id,
+    handle: post.author.handle,
+    name: post.author.name,
+    bytes,
+    url: xPostUrl(post.author.handle, post.id),
+    createdAt: post.createdAt,
+    textPreview: previewText(post.text),
+    removed: gone,
+  }));
   const categoriesBytes = jsonByteLength(categories);
   const syncMetaBytes = syncMeta ? jsonByteLength(syncMeta) : 0;
   const textAndMetaBytes = Math.max(0, postsBytes - quotedBytes - mediaMetaBytes - linksBytes);
@@ -242,7 +293,7 @@ export function computeArchiveAnalytics(
         mediaMetaBytes,
         linksBytes,
       },
-      largestPosts: postSizes.slice(0, 5),
+      largestPosts,
     },
     counts: {
       total,

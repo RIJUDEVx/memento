@@ -171,6 +171,13 @@ describe("agent tools", () => {
       expect(data.posts.map((p) => p.id)).toEqual(["p2"]);
     }
 
+    const shortWord = await executeAgentTool("memento_search_posts", { search: "UI" }, ctx);
+    expect(shortWord.ok).toBe(true);
+    if (shortWord.ok) {
+      const data = shortWord.result as { total: number };
+      expect(data.total).toBe(0);
+    }
+
     const domains = await executeAgentTool("memento_list_domains", {}, ctx);
     expect(domains.ok).toBe(true);
     if (domains.ok) {

@@ -9,7 +9,7 @@ import PostList from "@/components/PostList";
 import Sidebar from "@/components/Sidebar";
 import Toast from "@/components/Toast";
 import Toolbar from "@/components/Toolbar";
-import { derivePosts, facetCounts, selectDerived } from "@/lib/categorize";
+import { derivePosts, queryArchive } from "@/lib/categorize";
 import type { ArchiveController } from "@/lib/controller";
 
 function SyncStrip() {
@@ -126,8 +126,10 @@ function Shell() {
     () => derivePosts(state.posts, state.categories),
     [state.posts, state.categories],
   );
-  const visible = useMemo(() => selectDerived(derived, state.query), [derived, state.query]);
-  const facets = useMemo(() => facetCounts(derived, state.query), [derived, state.query]);
+  const { visible, facets, highlightRegex } = useMemo(
+    () => queryArchive(derived, state.query),
+    [derived, state.query],
+  );
 
   if (!state.ready) {
     return (
@@ -176,6 +178,7 @@ function Shell() {
             categories={state.categories}
             scrollElement={feedScrollElement}
             resetKey={feedKey}
+            highlightRegex={highlightRegex}
           />
         </div>
         {scrollAffordance.up || scrollAffordance.down ? (

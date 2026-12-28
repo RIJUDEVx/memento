@@ -8,7 +8,41 @@ function cleanTrailing(value: string): string {
   return value.replace(TRAILING_PUNCTUATION, "");
 }
 
-export default function RichText({ text }: { text: string }) {
+function renderHighlighted(
+  text: string,
+  highlightRegex: RegExp | null,
+  prefix: string,
+): React.ReactNode {
+  if (!highlightRegex || !text) return text;
+  const regex = new RegExp(highlightRegex.source, "giu");
+  const out: React.ReactNode[] = [];
+  let cursor = 0;
+  let idx = 0;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(text)) !== null) {
+    const value = match[0];
+    if (!value) break;
+    const pos = match.index;
+    if (pos > cursor) out.push(text.slice(cursor, pos));
+    out.push(
+      <mark key={`${prefix}-m${idx++}`} className="search-mark">
+        {value}
+      </mark>,
+    );
+    cursor = pos + value.length;
+  }
+  if (out.length === 0) return text;
+  if (cursor < text.length) out.push(text.slice(cursor));
+  return out;
+}
+
+export default function RichText({
+  text,
+  highlightRegex = null,
+}: {
+  text: string;
+  highlightRegex?: RegExp | null;
+}) {
   const controller = useController();
   const nodes: React.ReactNode[] = [];
   let lastIndex = 0;
@@ -27,37 +61,42 @@ export default function RichText({ text }: { text: string }) {
     if (!token) continue;
     const end = index + token.length;
 
-    if (index > lastIndex) nodes.push(text.slice(lastIndex, index));
+    if (index > lastIndex) {
+      const k = key++;
+      nodes.push(renderHighlighted(text.slice(lastIndex, index), highlightRegex, `t${k}`));
+    }
+    const k = key++;
     if (isUrl) {
+      const display = token.replace(/^https?:\/\//, "").replace(/\/$/, "");
       nodes.push(
         <a
-          key={key++}
+          key={k}
           className="inline-link"
           href={token}
           target="_blank"
           rel="noreferrer noopener"
           onClick={(event) => event.stopPropagation()}
         >
-          {token.replace(/^https?:\/\//, "").replace(/\/$/, "")}
+          {renderHighlighted(display, highlightRegex, `u${k}`)}
         </a>,
       );
     } else if (isMention) {
       nodes.push(
         <a
-          key={key++}
+          key={k}
           className="inline-link"
           href={xProfileUrl(token.slice(1))}
           target="_blank"
           rel="noreferrer noopener"
           onClick={(event) => event.stopPropagation()}
         >
-          {token}
+          {renderHighlighted(token, highlightRegex, `a${k}`)}
         </a>,
       );
     } else {
       nodes.push(
         <button
-          key={key++}
+          key={k}
           type="button"
           className="inline-link hashtag-link"
           title={`Filter by ${token}`}
@@ -66,13 +105,15 @@ export default function RichText({ text }: { text: string }) {
             controller.setQuery({ search: token });
           }}
         >
-          {token}
+          {renderHighlighted(token, highlightRegex, `h${k}`)}
         </button>,
       );
     }
     lastIndex = end;
   }
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex));
+  if (lastIndex < text.length) {
+    nodes.push(renderHighlighted(text.slice(lastIndex), highlightRegex, `e${key}`));
+  }
 
   return <>{nodes}</>;
 }

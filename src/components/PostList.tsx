@@ -78,11 +78,13 @@ export default function PostList({
   categories,
   scrollElement,
   resetKey,
+  highlightRegex = null,
 }: {
   visible: DerivedPost[];
   categories: readonly Category[];
   scrollElement: HTMLDivElement | null;
   resetKey?: string;
+  highlightRegex?: RegExp | null;
 }) {
   const hasPosts = useAppSelector((state) => state.posts.length > 0);
   const selectedPostId = useAppSelector((state) => state.selectedPostId);
@@ -168,6 +170,7 @@ export default function PostList({
               categories={categories}
               categoriesById={categoriesById}
               selected={selectedPostId === derived.post.id}
+              highlightRegex={highlightRegex}
             />
           </li>
         );

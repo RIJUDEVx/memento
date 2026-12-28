@@ -1043,6 +1043,14 @@
   text-decoration: underline;
 }
 
+.search-mark {
+  padding: 0 2px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: inherit;
+  font-weight: 500;
+}
+
 .quoted-card {
   display: flex;
   flex-direction: column;

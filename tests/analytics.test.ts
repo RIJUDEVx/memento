@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { computeArchiveAnalytics, jsonByteLength } from "@/lib/analytics";
+import { computeArchiveAnalytics, estimateArchiveBytes, jsonByteLength } from "@/lib/analytics";
 import { formatBytes } from "@/lib/format";
 import type { Category, Post, SyncMeta } from "@/lib/types";
 
@@ -131,6 +131,9 @@ describe("computeArchiveAnalytics", () => {
 
     const expectedPostsBytes = jsonByteLength(posts[0]) + jsonByteLength(posts[1]);
     expect(stats.storage.postsBytes).toBe(expectedPostsBytes);
+    expect(estimateArchiveBytes(posts, categories, meta)).toBe(
+      expectedPostsBytes + jsonByteLength(categories) + jsonByteLength(meta),
+    );
     expect(stats.storage.breakdown.mediaMetaBytes).toBeGreaterThan(0);
     expect(stats.storage.breakdown.quotedBytes).toBeGreaterThan(0);
     expect(stats.storage.breakdown.linksBytes).toBeGreaterThan(0);

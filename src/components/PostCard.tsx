@@ -36,7 +36,13 @@ function isOwnControl(target: EventTarget | null): boolean {
   );
 }
 
-function QuotedCard({ quoted }: { quoted: QuotedPost }) {
+function QuotedCard({
+  quoted,
+  highlightRegex,
+}: {
+  quoted: QuotedPost;
+  highlightRegex: RegExp | null;
+}) {
   return (
     <div className="quoted-card">
       <div className="quoted-head">
@@ -88,7 +94,14 @@ function QuotedCard({ quoted }: { quoted: QuotedPost }) {
           <time dateTime={toIsoDate(quoted.createdAt)}>{formatPostTime(quoted.createdAt)}</time>
         </a>
       </div>
-      {quoted.text ? <ExpandableText text={quoted.text} compact className="quoted-text" /> : null}
+      {quoted.text ? (
+        <ExpandableText
+          text={quoted.text}
+          compact
+          className="quoted-text"
+          highlightRegex={highlightRegex}
+        />
+      ) : null}
       <QuotedMedia media={quoted.media} />
     </div>
   );
@@ -112,11 +125,13 @@ function PostCard({
   categories,
   categoriesById,
   selected,
+  highlightRegex = null,
 }: {
   derived: DerivedPost;
   categories: readonly Category[];
   categoriesById: ReadonlyMap<string, Category>;
   selected: boolean;
+  highlightRegex?: RegExp | null;
 }) {
   const controller = useController();
   const { post } = derived;
@@ -230,10 +245,15 @@ function PostCard({
       </header>
 
       {post.text ? (
-        <ExpandableText text={post.text} className="post-text" lang={post.lang} />
+        <ExpandableText
+          text={post.text}
+          className="post-text"
+          lang={post.lang}
+          highlightRegex={highlightRegex}
+        />
       ) : null}
 
-      {post.quoted ? <QuotedCard quoted={post.quoted} /> : null}
+      {post.quoted ? <QuotedCard quoted={post.quoted} highlightRegex={highlightRegex} /> : null}
 
       <MediaGrid media={post.media} />
 

@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test";
 
 import {
   categoryMatches,
+  compileSearch,
   derivePost,
   derivePosts,
   facetCounts,
   groupCategories,
   isPinnedCategory,
   isRemoved,
+  queryArchive,
   selectDerived,
   setCategory,
 } from "@/lib/categorize";
@@ -300,6 +302,234 @@ describe("filtering, sorting and facets", () => {
       ]);
       expect(groups.topics.map((c) => c.name)).toEqual(["Alpha", "Beta"]);
       expect(groups.pinned.map((c) => c.name)).toEqual(["Gamma"]);
+    });
+  });
+
+  describe("search matching", () => {
+    const matchIds = (items: Post[], search: string) =>
+      selectDerived(
+        items.map((p) => derivePost(p, [])),
+        query({ search }),
+      ).map((item) => item.post.id);
+
+    test("matches short terms on word and camelCase boundaries, not inside unrelated words", () => {
+      const sample: Post[] = [
+        post({ id: "noise-built", text: "I built a fast tool and rebuilt it quickly" }),
+        post({ id: "noise-guide", text: "A quick guide that requires continuing the suite" }),
+        post({ id: "noise-misc", text: "Genuine fluid circuit acquisition with uuid and gpui" }),
+        post({ id: "exact-upper", text: "Clean UI components for web apps" }),
+        post({ id: "hyphen", text: "Introducing blood-ui for native desktop" }),
+        post({ id: "slash", text: "Great UI/UX patterns for dashboards" }),
+        post({ id: "plural", text: "Designing calm UIs that stay fast" }),
+        post({ id: "underscore", text: "Check out ui_kit templates" }),
+        post({
+          id: "camelcase",
+          text: "Released v2 today",
+          links: [
+            {
+              url: "https://github.com/Mail-0/BloodUI",
+              display: "github.com/Mail-0/BloodUI",
+              short: "https://t.co/u",
+            },
+          ],
+        }),
+        post({ id: "hashtag", text: "Daily inspiration #UI" }),
+        post({ id: "uikit", text: "Exploring UIKit navigation patterns" }),
+      ];
+
+      expect(matchIds(sample, "UI").sort()).toEqual(
+        [
+          "camelcase",
+          "exact-upper",
+          "hashtag",
+          "hyphen",
+          "plural",
+          "slash",
+          "uikit",
+          "underscore",
+        ].sort(),
+      );
+      expect(matchIds(sample, "ui").sort()).toEqual(matchIds(sample, "UI").sort());
+    });
+
+    test("handles other short acronyms, punctuation terms, and exact quoted phrases", () => {
+      const sample: Post[] = [
+        post({ id: "pr-noise", text: "Pretty probable product project prompt problem" }),
+        post({ id: "pr-hit", text: "Merged 3 PRs before noon" }),
+        post({ id: "ai-noise", text: "Wait, explain this main email detail again" }),
+        post({ id: "ai-hit", text: "OpenAI released a new model" }),
+        post({ id: "cpp-noise", text: "Weird abc++ token" }),
+        post({ id: "cpp-hit", text: "Modern C++ tips for speed" }),
+        post({ id: "phrase-hit", text: "A thoughtful design system beats ad-hoc styles" }),
+        post({ id: "phrase-plural", text: "A thoughtful design systems article" }),
+        post({ id: "phrase-split", text: "Good design matters in every system" }),
+        post({ id: "ui-plural", text: "Designing calm UIs" }),
+        post({ id: "ui-exact", text: "Designing calm UI" }),
+      ];
+
+      expect(matchIds(sample, "PR")).toEqual(["pr-hit"]);
+      expect(matchIds(sample, "AI")).toEqual(["ai-hit"]);
+      expect(matchIds(sample, "C++")).toEqual(["cpp-hit"]);
+      expect(matchIds(sample, '"UI"')).toEqual(["ui-exact"]);
+      expect(matchIds(sample, '"UI')).toEqual(["ui-exact"]);
+      expect(matchIds(sample, '"design system"')).toEqual(["phrase-hit"]);
+      expect(matchIds(sample, "design system").sort()).toEqual(
+        ["phrase-hit", "phrase-plural", "phrase-split"].sort(),
+      );
+    });
+
+    test("supports #tags, @handle prefixes, media alt text, and longer substrings", () => {
+      const sample: Post[] = [
+        post({ id: "tag-hit", text: "Fresh shots #ui today" }),
+        post({ id: "tag-noise", text: "Internal #uid token" }),
+        post({
+          id: "handle-ui",
+          author: { ...post().author, handle: "uiakanksha_", name: "Akanksha" },
+          text: "Morning sketch",
+        }),
+        post({
+          id: "handle-built",
+          author: { ...post().author, handle: "builder", name: "Builder" },
+          text: "Shipping notes",
+        }),
+        post({
+          id: "alt-hit",
+          text: "Look at this",
+          media: [
+            {
+              id: "m1",
+              kind: "photo",
+              url: "https://pbs.twimg.com/media/1.jpg",
+              alt: "Screenshot of a minimal UI sidebar",
+              width: 800,
+              height: 600,
+              videoUrl: null,
+              durationMs: null,
+            },
+          ],
+        }),
+      ];
+
+      expect(matchIds(sample, "#ui")).toEqual(["tag-hit"]);
+      expect(matchIds(sample, "@ui")).toEqual(["handle-ui"]);
+      expect(matchIds(sample, "@builder")).toEqual(["handle-built"]);
+      expect(matchIds(sample, "UI").sort()).toEqual(["alt-hit", "tag-hit"].sort());
+      expect(matchIds(sample, "build")).toEqual(["handle-built"]);
+      expect(compileSearch('  ""  ').empty).toBe(true);
+    });
+
+    test("facet counts use the same word-boundary search semantics", () => {
+      const uiCat = category({ id: "ui", keywords: ["ui"] });
+      const items = [
+        derivePost(post({ id: "1", text: "I built a CLI tool" }), [uiCat]),
+        derivePost(post({ id: "2", text: "Clean UI polish" }), [uiCat]),
+      ];
+      const facets = facetCounts(items, query({ search: "UI" }));
+      expect(facets.total).toBe(1);
+      expect(facets.categories).toEqual({ ui: 1 });
+    });
+
+    test("supports negation, field operators, relevance sort, and single-pass queryArchive", () => {
+      const sample: Post[] = [
+        post({
+          id: "video-ui",
+          author: { ...post().author, handle: "designfan", name: "Design Fan" },
+          text: "Quick clip of a clean UI",
+          createdAt: 300,
+          media: [
+            {
+              id: "mv",
+              kind: "video",
+              url: "https://pbs.twimg.com/v.jpg",
+              alt: null,
+              width: 1280,
+              height: 720,
+              videoUrl: "https://video/v.mp4",
+              durationMs: 2000,
+            },
+          ],
+          links: [
+            {
+              url: "https://docs.github.com/ui",
+              display: "docs.github.com/ui",
+              short: "https://t.co/1",
+            },
+          ],
+        }),
+        post({
+          id: "quoted-ui",
+          author: { ...post().author, handle: "other", name: "Other" },
+          text: "Interesting thread",
+          createdAt: 400,
+          quoted: {
+            id: "q1",
+            author: { ...post().author, handle: "qauthor", name: "Q" },
+            text: "We refined the UI",
+            createdAt: 100,
+            media: [],
+            links: [],
+          },
+        }),
+        post({
+          id: "strong-ui",
+          author: { ...post().author, handle: "ui_wizard", name: "UI Wizard" },
+          text: "UI systems and UI polish make UI feel alive",
+          createdAt: 100,
+          links: [
+            {
+              url: "https://figma.com/file/1",
+              display: "figma.com/file/1",
+              short: "https://t.co/2",
+            },
+          ],
+        }),
+        post({
+          id: "removed-ui",
+          author: { ...post().author, handle: "gone", name: "Gone" },
+          text: "Archived UI note",
+          createdAt: 200,
+          sources: { bookmarks: { firstSeenAt: 1, lastSeenAt: 1, removedAt: 500 } },
+        }),
+      ];
+      const items = sample.map((p) => derivePost(p, []));
+      const ids = (search: string, sort: ArchiveQuery["sort"] = "newest") =>
+        selectDerived(items, query({ search, sort })).map((item) => item.post.id);
+
+      expect(ids("UI -clip").sort()).toEqual(["quoted-ui", "removed-ui", "strong-ui"]);
+      expect(ids("UI -has:video").sort()).toEqual(["quoted-ui", "removed-ui", "strong-ui"]);
+      expect(ids("UI has:video")).toEqual(["video-ui"]);
+      expect(ids("UI has:quote")).toEqual(["quoted-ui"]);
+      expect(ids("domain:github.com")).toEqual(["video-ui"]);
+      expect(ids("site:figma.com")).toEqual(["strong-ui"]);
+      expect(ids("from:ui_")).toEqual(["strong-ui"]);
+      expect(ids("UI is:removed")).toEqual(["removed-ui"]);
+      expect(ids("UI is:active").sort()).toEqual(["quoted-ui", "strong-ui", "video-ui"]);
+      expect(ids("UI -domain:github.com").sort()).toEqual(["quoted-ui", "removed-ui", "strong-ui"]);
+
+      // Relevance ranks author + multiple main-text UI hits above quoted-only mention.
+      const ranked = ids("UI", "relevance");
+      expect(ranked[0]).toBe("strong-ui");
+      expect(ranked[ranked.length - 1]).toBe("quoted-ui");
+
+      // Single-pass queryArchive matches selectDerived + facetCounts identically.
+      const qr = queryArchive(items, query({ search: "UI", sort: "relevance" }));
+      expect(qr.visible.map((item) => item.post.id)).toEqual(ranked);
+      expect(qr.facets.total).toBe(4);
+      expect(qr.highlightRegex).not.toBeNull();
+    });
+
+    test("handles @mention prefixes in post text and URL-like colons as plain text", () => {
+      const sample: Post[] = [
+        post({ id: "mention", text: "Shoutout to @ui_craft for this layout" }),
+        post({ id: "time", text: "Meeting at 12:30 sharp" }),
+      ];
+      const items = sample.map((p) => derivePost(p, []));
+      expect(selectDerived(items, query({ search: "@ui" })).map((i) => i.post.id)).toEqual([
+        "mention",
+      ]);
+      expect(selectDerived(items, query({ search: "12:30" })).map((i) => i.post.id)).toEqual([
+        "time",
+      ]);
     });
   });
 });

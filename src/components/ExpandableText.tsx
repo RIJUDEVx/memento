@@ -19,11 +19,13 @@ export default function ExpandableText({
   compact = false,
   className,
   lang,
+  highlightRegex = null,
 }: {
   text: string;
   compact?: boolean;
   className?: string;
   lang?: string | null;
+  highlightRegex?: RegExp | null;
 }) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
@@ -32,7 +34,7 @@ export default function ExpandableText({
   if (!long) {
     return (
       <div className={className} lang={langAttr} dir="auto">
-        <RichText text={text} />
+        <RichText text={text} highlightRegex={highlightRegex} />
       </div>
     );
   }
@@ -42,7 +44,7 @@ export default function ExpandableText({
         id={bodyId}
         className={`expandable-text ${compact ? "is-compact" : ""} ${expanded ? "is-expanded" : ""}`}
       >
-        <RichText text={text} />
+        <RichText text={text} highlightRegex={highlightRegex} />
       </div>
       <button
         type="button"
