@@ -2895,6 +2895,265 @@
   color: var(--danger);
 }
 
+.agent-output-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.agent-output-md {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.agent-formatted {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agent-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.agent-kpi-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+}
+
+.agent-kpi-label {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.agent-kpi-value {
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 660;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-res-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agent-res-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.agent-res-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+}
+
+.agent-res-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-res-author {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.agent-res-text {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-res-reasons {
+  margin: 0;
+  color: var(--accent);
+  font-size: 11.5px;
+}
+
+.agent-res-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-res-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-res-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.agent-res-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.agent-res-chip-count {
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-res-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.agent-bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-bar-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 1.3fr) minmax(80px, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.agent-bar-row.is-clickable {
+  cursor: pointer;
+}
+
+.agent-bar-row.is-clickable:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-strong);
+}
+
+.agent-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-bar-label code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.agent-bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.agent-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.agent-bar-count {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-history-panel {
+  gap: 8px;
+}
+
+.agent-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.agent-history-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-history-item:hover {
+  border-color: var(--accent);
+}
+
+.agent-history-item.is-error {
+  border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+  color: var(--danger);
+}
+
+.agent-history-tool {
+  font-weight: 560;
+}
+
+.agent-history-args {
+  margin-left: auto;
+  max-width: 420px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .storage-trigger {
   display: flex;
   align-items: center;

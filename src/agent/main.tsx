@@ -2,11 +2,11 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { browser } from "wxt/browser";
 
+import AgentOutput from "@/components/AgentOutput";
 import AgentParamForm from "@/components/AgentParamForm";
 import AgentSetupPanel from "@/components/AgentSetupPanel";
 import AgentToolRail from "@/components/AgentToolRail";
 import BrandMark from "@/components/BrandMark";
-import CopyButton from "@/components/CopyButton";
 import Icon from "@/components/Icon";
 import type { AgentBridgeStatus } from "@/lib/agent-bridge";
 import {
@@ -19,6 +19,8 @@ import {
   formValuesFromArgs,
   getToolDefinition,
   getToolFields,
+  pushRunHistory,
+  type RunHistoryEntry,
   TOOL_PRESETS,
   TOOL_SHORT_LABELS,
   type ToolPreset,
@@ -31,7 +33,6 @@ import {
   executeAgentTool,
 } from "@/lib/agent-tools";
 import { archiveAll } from "@/lib/archive-client";
-import { formatBytes } from "@/lib/format";
 import {
   loadCategories,
   loadSettings,
@@ -84,9 +85,12 @@ function AgentConsole() {
   const [argsText, setArgsText] = useState("{}");
   const [jsonError, setJsonError] = useState<string | null>(null);
   const [output, setOutput] = useState<string>("");
+  const [outputTool, setOutputTool] = useState<AgentToolName>("memento_stats");
+  const [rawResult, setRawResult] = useState<unknown>(null);
   const [outputError, setOutputError] = useState(false);
   const [lastDurationMs, setLastDurationMs] = useState<number | null>(null);
   const [lastSummary, setLastSummary] = useState<string | null>(null);
+  const [history, setHistory] = useState<RunHistoryEntry[]>([]);
   const [running, setRunning] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -101,6 +105,7 @@ function AgentConsole() {
   const [agentAccess, setAgentAccess] = useState<boolean>(false);
   const [bridgeStatus, setBridgeStatus] = useState<AgentBridgeStatus | null>(null);
   const autoRanRef = useRef(false);
+  const historySeqRef = useRef(0);
 
   const runTool = useCallback(async (tool: AgentToolName, args: Record<string, unknown>) => {
     setRunning(true);
@@ -110,20 +115,57 @@ function AgentConsole() {
     try {
       const res = await executeAgentTool(tool, args, createConsoleToolContext());
       const durationMs = performance.now() - started;
+      setOutputTool(tool);
       setLastDurationMs(durationMs);
       if (!res.ok) {
         setOutputError(true);
+        setRawResult(null);
         setLastSummary(null);
         setOutput(res.error);
+        historySeqRef.current += 1;
+        setHistory((prev) =>
+          pushRunHistory(prev, {
+            id: historySeqRef.current,
+            tool,
+            args,
+            ok: false,
+            durationMs,
+            timestamp: Date.now(),
+            summary: null,
+            output: res.error,
+            rawResult: null,
+          }),
+        );
       } else {
-        setLastSummary(countResultSummary(tool, res.result));
-        setOutput(JSON.stringify(res.result, null, 2));
+        const nextSummary = countResultSummary(tool, res.result);
+        const formatted = JSON.stringify(res.result, null, 2);
+        setRawResult(res.result);
+        setLastSummary(nextSummary);
+        setOutput(formatted);
+        historySeqRef.current += 1;
+        setHistory((prev) =>
+          pushRunHistory(prev, {
+            id: historySeqRef.current,
+            tool,
+            args,
+            ok: true,
+            durationMs,
+            timestamp: Date.now(),
+            summary: nextSummary,
+            output: formatted,
+            rawResult: res.result,
+          }),
+        );
       }
     } catch (error) {
-      setLastDurationMs(performance.now() - started);
+      const durationMs = performance.now() - started;
+      const message = error instanceof Error ? error.message : "Failed to run tool";
+      setOutputTool(tool);
+      setLastDurationMs(durationMs);
       setOutputError(true);
+      setRawResult(null);
       setLastSummary(null);
-      setOutput(error instanceof Error ? error.message : "Failed to run tool");
+      setOutput(message);
     } finally {
       setRunning(false);
     }
@@ -297,12 +339,37 @@ function AgentConsole() {
     }
   };
 
-  const applyPreset = (preset: ToolPreset) => {
-    setSelectedTool(preset.tool);
-    setFormValues(formValuesFromArgs(preset.tool, preset.args));
-    setArgsText(formatArgsJson(preset.args));
+  const runWithArgs = (tool: AgentToolName, args: Record<string, unknown>) => {
+    setSelectedTool(tool);
+    setFormValues(formValuesFromArgs(tool, args));
+    setArgsText(formatArgsJson(args));
     setJsonError(null);
-    void runTool(preset.tool, preset.args);
+    void runTool(tool, args);
+  };
+
+  const applyPreset = (preset: ToolPreset) => {
+    runWithArgs(preset.tool, preset.args);
+  };
+
+  const restoreHistory = (entry: RunHistoryEntry) => {
+    setSelectedTool(entry.tool);
+    setFormValues(formValuesFromArgs(entry.tool, entry.args));
+    setArgsText(formatArgsJson(entry.args));
+    setJsonError(null);
+    setOutputTool(entry.tool);
+    setOutputError(!entry.ok);
+    setRawResult(entry.rawResult);
+    setLastSummary(entry.summary);
+    setLastDurationMs(entry.durationMs);
+    setOutput(entry.output);
+  };
+
+  const drilldown = {
+    onInspectPost: (id: string) => runWithArgs("memento_get_post", { id }),
+    onFindSimilar: (id: string) => runWithArgs("memento_find_similar", { postId: id, limit: 10 }),
+    onSearchCategory: (categoryId: string) =>
+      runWithArgs("memento_search_posts", { category: categoryId, limit: 20 }),
+    onSearchDomain: (domain: string) => runWithArgs("memento_search_posts", { domain, limit: 20 }),
   };
 
   const exportSnapshot = async () => {
@@ -333,8 +400,6 @@ function AgentConsole() {
       setAgentAccess(!next);
     }
   };
-
-  const outputBytes = output ? new TextEncoder().encode(output).byteLength : 0;
 
   return (
     <div ref={toolContextRef} className="memento-root agent-console">
@@ -498,26 +563,49 @@ function AgentConsole() {
               </div>
             </section>
 
-            <section className="agent-panel agent-output-panel">
-              <div className="agent-output-head">
-                <div className="agent-output-meta">
-                  <strong>Result</strong>
-                  {lastSummary ? <span className="agent-meta-pill">{lastSummary}</span> : null}
-                  {lastDurationMs !== null ? (
-                    <span className="agent-meta-text">{formatDurationMs(lastDurationMs)}</span>
-                  ) : null}
-                  {output ? (
-                    <span className="agent-meta-text">{formatBytes(outputBytes)}</span>
-                  ) : null}
+            <AgentOutput
+              tool={outputTool}
+              output={output}
+              rawResult={rawResult}
+              outputError={outputError}
+              summary={lastSummary}
+              durationMs={lastDurationMs}
+              drilldown={drilldown}
+            />
+
+            {history.length > 0 ? (
+              <section className="agent-panel agent-history-panel" aria-label="Recent runs">
+                <div className="agent-output-head">
+                  <strong>Recent runs</strong>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setHistory([])}
+                  >
+                    Clear
+                  </button>
                 </div>
-                {output ? (
-                  <CopyButton value={output} label="Copy JSON" className="btn btn-sm" />
-                ) : null}
-              </div>
-              <pre className={`agent-output ${outputError ? "is-error" : ""}`}>
-                {output || "Run a tool or pick a quick preset above."}
-              </pre>
-            </section>
+                <div className="agent-history-list">
+                  {history.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={`agent-history-item ${entry.ok ? "" : "is-error"}`}
+                      onClick={() => restoreHistory(entry)}
+                    >
+                      <span className="agent-history-tool">{TOOL_SHORT_LABELS[entry.tool]}</span>
+                      {entry.summary ? (
+                        <span className="agent-meta-pill">{entry.summary}</span>
+                      ) : null}
+                      <span className="agent-meta-text">{formatDurationMs(entry.durationMs)}</span>
+                      <code className="agent-history-args">
+                        {Object.keys(entry.args).length > 0 ? JSON.stringify(entry.args) : "{}"}
+                      </code>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
           </main>
         </div>
       </div>
