@@ -4,7 +4,7 @@ import AnalyticsDialog from "@/components/AnalyticsDialog";
 import { useAppSelector, useController } from "@/components/AppContext";
 import BrandMark from "@/components/BrandMark";
 import Icon from "@/components/Icon";
-import { jsonByteLength } from "@/lib/analytics";
+import { estimateArchiveBytes } from "@/lib/analytics";
 import { groupCategories, isPinnedCategory } from "@/lib/categorize";
 import { formatBytes, formatSyncedAt } from "@/lib/format";
 import { loadSettings, onSettingsChanged, saveSettings } from "@/lib/storage";
@@ -135,16 +135,13 @@ function Sidebar({
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const estimatedBytes = useMemo(
-    () =>
-      jsonByteLength(posts) +
-      jsonByteLength(categories) +
-      (syncMeta ? jsonByteLength(syncMeta) : 0),
+    () => estimateArchiveBytes(posts, categories, syncMeta),
     [posts, categories, syncMeta],
   );
   const allActive = query.category === "all";
   const lastSuccess = syncMeta?.bookmarks.lastSuccessAt ?? 0;
   const syncError = syncMeta?.bookmarks.lastError ?? null;
-  const groups = groupCategories(categories);
+  const groups = useMemo(() => groupCategories(categories), [categories]);
 
   const navRef = useCallback((node: HTMLElement | null) => {
     if (!node) return;

@@ -32,6 +32,7 @@ const SORT_OPTIONS: { value: SortOrder; label: string }[] = [
   { value: "oldest", label: "Oldest first" },
   { value: "saved", label: "Recently archived" },
   { value: "popular", label: "Most liked" },
+  { value: "relevance", label: "Best match" },
 ];
 
 function todayIso(): string {
@@ -168,7 +169,8 @@ function Toolbar({ facets, visible }: { facets: FacetCounts; visible: readonly D
             type="search"
             className="search-input"
             aria-label="Search posts"
-            placeholder="Search bookmarks, authors, links…"
+            placeholder="Search bookmarks, from:, domain:, has:…"
+            title='Supports "exact phrase", -exclude, @handle, #tag, from:, domain:, has:video|image|links|quote, is:removed'
             value={query.search}
             onChange={(event) => controller.setQuery({ search: event.target.value })}
             onKeyDown={(event) => {

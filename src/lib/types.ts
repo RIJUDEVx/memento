@@ -102,7 +102,7 @@ export interface Category {
 
 export type CategoryFilter = "all" | "uncategorized" | string;
 export type MediaFilter = "any" | "media" | "video" | "image" | "links" | "none";
-export type SortOrder = "newest" | "oldest" | "saved" | "popular";
+export type SortOrder = "newest" | "oldest" | "saved" | "popular" | "relevance";
 
 export interface ArchiveQuery {
   category: CategoryFilter;

@@ -2,6 +2,7 @@ import { computeArchiveAnalytics } from "./analytics";
 import {
   cleanAuthorTerm,
   cleanDomainTerm,
+  compileSearch,
   type DerivedPost,
   derivePosts,
   facetCounts,
@@ -10,6 +11,7 @@ import {
   postHosts,
 } from "./categorize";
 import { formatFullDate, xPostUrl } from "./format";
+import { findHandlesWithPrefix, getSearchIndex } from "./search-index";
 import {
   type ArchiveQuery,
   type Category,
@@ -75,7 +77,8 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         },
         search: {
           type: "string",
-          description: "Case-insensitive keywords (all space-separated terms must match).",
+          description:
+            'Case-insensitive search. Supports whole-word short terms (<= 3 chars, camelCase aware), #tags, @handle prefixes, "quoted phrases", -negation, and from:/domain:/site:/has:/is: filters.',
         },
         author: { type: "string", description: "Author handle (with or without @)." },
         domain: {
@@ -100,7 +103,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         },
         sort: {
           type: "string",
-          enum: ["newest", "oldest", "saved", "popular"],
+          enum: ["newest", "oldest", "saved", "popular", "relevance"],
         },
         limit: { type: "number", minimum: 1, maximum: 100, default: 20 },
         offset: { type: "number", minimum: 0, default: 0 },
@@ -184,7 +187,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         after: { type: ["string", "number"] },
         before: { type: ["string", "number"] },
         removedOnly: { type: "boolean" },
-        sort: { type: "string", enum: ["newest", "oldest", "saved", "popular"] },
+        sort: { type: "string", enum: ["newest", "oldest", "saved", "popular", "relevance"] },
         limit: { type: "number", minimum: 1, maximum: 500, default: 50 },
         format: { type: "string", enum: ["markdown", "json"], default: "markdown" },
         groupBy: { type: "string", enum: ["none", "category", "date"], default: "none" },
@@ -215,7 +218,7 @@ export interface AgentToolContext {
 export type AgentToolResult = { ok: true; result: unknown } | { ok: false; error: string };
 
 const MEDIA_FILTERS: readonly MediaFilter[] = ["any", "media", "video", "image", "links", "none"];
-const SORT_ORDERS: readonly SortOrder[] = ["newest", "oldest", "saved", "popular"];
+const SORT_ORDERS: readonly SortOrder[] = ["newest", "oldest", "saved", "popular", "relevance"];
 
 const STOP_WORDS = new Set([
   "a",
@@ -347,50 +350,68 @@ function filterDerived(
   args: Record<string, unknown>,
 ): { items: DerivedPost[]; query: ArchiveQuery } {
   const { query, domain, after, before } = buildFilterQuery(args);
-  const terms = query.search.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const matcher = compileSearch(query.search);
+  const index = getSearchIndex(derived);
+  const candidates = matcher.empty ? null : matcher.candidates(index, derived);
+  const items: DerivedPost[] = [];
 
-  const items = derived
-    .filter((item) => {
-      const { post } = item;
-      if (query.category !== "all") {
-        if (query.category === "uncategorized") {
-          if (item.categories.length > 0) return false;
-        } else if (!item.categories.includes(query.category)) {
-          return false;
-        }
+  const check = (item: DerivedPost) => {
+    const { post } = item;
+    if (query.category !== "all") {
+      if (query.category === "uncategorized") {
+        if (item.categories.length > 0) return;
+      } else if (!item.categories.includes(query.category)) {
+        return;
       }
-      if (query.author && post.author.handle.toLowerCase() !== query.author) return false;
-      if (terms.length > 0 && !terms.every((term) => item.haystack.includes(term))) return false;
-      if (query.removedOnly && !isRemoved(post)) return false;
-      if (query.media === "media" && post.media.length === 0) return false;
-      if (
-        query.media === "video" &&
-        !post.media.some((m) => m.kind === "video" || m.kind === "gif")
-      )
-        return false;
-      if (query.media === "image" && !post.media.some((m) => m.kind === "photo")) return false;
-      if (query.media === "links" && post.links.length === 0) return false;
-      if (query.media === "none" && (post.media.length > 0 || post.links.length > 0)) return false;
-      if (domain && !hostMatches(item.hosts, domain)) return false;
-      if (after !== undefined && post.createdAt < after) return false;
-      if (before !== undefined && post.createdAt > before) return false;
-      return true;
-    })
-    .sort((a, b) => {
-      switch (query.sort) {
-        case "newest":
-          return b.post.createdAt - a.post.createdAt || b.post.id.localeCompare(a.post.id);
-        case "oldest":
-          return a.post.createdAt - b.post.createdAt || a.post.id.localeCompare(b.post.id);
-        case "saved":
-          return b.post.firstSeenAt - a.post.firstSeenAt || b.post.createdAt - a.post.createdAt;
-        case "popular": {
-          const aScore = (a.post.metrics?.likes ?? 0) + (a.post.metrics?.reposts ?? 0);
-          const bScore = (b.post.metrics?.likes ?? 0) + (b.post.metrics?.reposts ?? 0);
-          return bScore - aScore || b.post.createdAt - a.post.createdAt;
-        }
+    }
+    if (query.author && post.author.handle.toLowerCase() !== query.author) return;
+    if (candidates === null && !matcher.empty && !matcher.matches(item)) return;
+    if (query.removedOnly && !isRemoved(post)) return;
+    if (query.media === "media" && post.media.length === 0) return;
+    if (query.media === "video" && !post.media.some((m) => m.kind === "video" || m.kind === "gif"))
+      return;
+    if (query.media === "image" && !post.media.some((m) => m.kind === "photo")) return;
+    if (query.media === "links" && post.links.length === 0) return;
+    if (query.media === "none" && (post.media.length > 0 || post.links.length > 0)) return;
+    if (domain && !hostMatches(item.hosts, domain)) return;
+    if (after !== undefined && post.createdAt < after) return;
+    if (before !== undefined && post.createdAt > before) return;
+    items.push(item);
+  };
+
+  if (candidates !== null) {
+    for (let i = 0; i < candidates.length; i += 1) check(derived[candidates[i]]);
+  } else {
+    for (let i = 0; i < derived.length; i += 1) check(derived[i]);
+  }
+
+  if (query.sort === "relevance" && !matcher.empty) {
+    const scored = items.map((item) => ({ item, score: matcher.score(item) }));
+    scored.sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.item.post.createdAt - a.item.post.createdAt ||
+        b.item.post.id.localeCompare(a.item.post.id),
+    );
+    return { items: scored.map((entry) => entry.item), query };
+  }
+
+  items.sort((a, b) => {
+    switch (query.sort) {
+      case "newest":
+      case "relevance":
+        return b.post.createdAt - a.post.createdAt || b.post.id.localeCompare(a.post.id);
+      case "oldest":
+        return a.post.createdAt - b.post.createdAt || a.post.id.localeCompare(b.post.id);
+      case "saved":
+        return b.post.firstSeenAt - a.post.firstSeenAt || b.post.createdAt - a.post.createdAt;
+      case "popular": {
+        const aScore = (a.post.metrics?.likes ?? 0) + (a.post.metrics?.reposts ?? 0);
+        const bScore = (b.post.metrics?.likes ?? 0) + (b.post.metrics?.reposts ?? 0);
+        return bScore - aScore || b.post.createdAt - a.post.createdAt;
       }
-    });
+    }
+  });
 
   return { items, query };
 }
@@ -566,63 +587,123 @@ export function findSimilarPosts(
   );
   if (queryTokens.size === 0 && seedHosts.size === 0 && seedAuthors.size === 0) return [];
 
-  // Compute IDF weights across the archive for query tokens only.
-  const df = new Map<string, number>();
-  const docTokens = new Map<string, Set<string>>();
-  for (const item of derived) {
-    const tokens = new Set(tokenize(item.haystack));
-    docTokens.set(item.post.id, tokens);
-    for (const token of queryTokens) {
-      if (tokens.has(token)) df.set(token, (df.get(token) ?? 0) + 1);
+  // Use the cached inverted index with flat Float64Array score accumulation
+  // so similarity ranking skips re-tokenization and avoids per-doc allocations.
+  const index = getSearchIndex(derived);
+  const count = derived.length;
+  const totalDocs = Math.max(1, count);
+  const scores = new Float64Array(count);
+  const tokenWeights: Array<{ token: string; weight: number }> = [];
+
+  for (const token of queryTokens) {
+    const docs = index.exact.get(token);
+    if (!docs || docs.length === 0) continue;
+    const weight = Math.log(1 + totalDocs / (docs.length + 1));
+    tokenWeights.push({ token, weight });
+    for (let i = 0; i < docs.length; i += 1) {
+      scores[docs[i]] += weight;
     }
   }
-  const totalDocs = Math.max(1, derived.length);
-  const idf = (token: string) => Math.log(1 + totalDocs / ((df.get(token) ?? 0) + 1));
 
-  const scored: Array<{ score: number; reasons: string[]; item: DerivedPost }> = [];
-  for (const item of derived) {
-    if (options.excludeSelf !== false && seed && item.post.id === seed.post.id) continue;
-    const tokens = docTokens.get(item.post.id);
-    if (!tokens) continue;
+  for (const host of seedHosts) {
+    const docs = index.hosts.get(host);
+    if (!docs) continue;
+    for (let i = 0; i < docs.length; i += 1) {
+      scores[docs[i]] += 2.5;
+    }
+  }
 
-    let score = 0;
-    const sharedTerms: Array<{ token: string; weight: number }> = [];
-    for (const token of queryTokens) {
-      if (tokens.has(token)) {
-        const weight = idf(token);
-        score += weight;
-        sharedTerms.push({ token, weight });
+  for (const handle of seedAuthors) {
+    const entries = findHandlesWithPrefix(index.handles, handle);
+    const exact = entries.find((entry) => entry.handle === handle);
+    if (!exact) continue;
+    const docs = exact.docs;
+    for (let i = 0; i < docs.length; i += 1) {
+      const docId = docs[i];
+      if (derived[docId].post.author.handle.toLowerCase() === handle) {
+        scores[docId] += 1.5;
       }
     }
+  }
+
+  if (options.excludeSelf !== false && seed) {
+    const selfId = derived.indexOf(seed);
+    if (selfId >= 0) scores[selfId] = 0;
+  }
+
+  // Keep only top `limit` candidates before building reason strings.
+  const top: Array<{ docId: number; score: number }> = [];
+  for (let docId = 0; docId < count; docId += 1) {
+    const score = scores[docId];
+    if (score <= 0) continue;
+    if (top.length < limit) {
+      top.push({ docId, score });
+      if (top.length === limit) {
+        top.sort(
+          (a, b) =>
+            b.score - a.score || derived[b.docId].post.createdAt - derived[a.docId].post.createdAt,
+        );
+      }
+    } else if (
+      score > top[limit - 1].score ||
+      (score === top[limit - 1].score &&
+        derived[docId].post.createdAt > derived[top[limit - 1].docId].post.createdAt)
+    ) {
+      top[limit - 1] = { docId, score };
+      for (let j = limit - 1; j > 0; j -= 1) {
+        const cur = top[j];
+        const prev = top[j - 1];
+        if (
+          cur.score > prev.score ||
+          (cur.score === prev.score &&
+            derived[cur.docId].post.createdAt > derived[prev.docId].post.createdAt)
+        ) {
+          top[j] = prev;
+          top[j - 1] = cur;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  top.sort(
+    (a, b) =>
+      b.score - a.score || derived[b.docId].post.createdAt - derived[a.docId].post.createdAt,
+  );
+
+  tokenWeights.sort((a, b) => b.weight - a.weight);
+  const seedTokenCache = new Map<string, Set<number>>();
+  for (const entry of tokenWeights) {
+    const docs = index.exact.get(entry.token);
+    if (docs) seedTokenCache.set(entry.token, new Set(docs));
+  }
+
+  return top.map(({ docId, score }) => {
+    const item = derived[docId];
     const reasons: string[] = [];
     const sharedHosts = item.hosts.filter((host) => seedHosts.has(host));
     if (sharedHosts.length > 0) {
-      score += sharedHosts.length * 2.5;
       reasons.push(`shared domain: ${sharedHosts.slice(0, 3).join(", ")}`);
     }
-    const author = item.post.author.handle.toLowerCase();
-    if (seedAuthors.has(author)) {
-      score += 1.5;
+    if (seedAuthors.has(item.post.author.handle.toLowerCase())) {
       reasons.push(`same author: @${item.post.author.handle}`);
     }
-    if (sharedTerms.length > 0) {
-      sharedTerms.sort((a, b) => b.weight - a.weight);
-      reasons.push(
-        `terms: ${sharedTerms
-          .slice(0, 4)
-          .map((entry) => entry.token)
-          .join(", ")}`,
-      );
+    const matchedTerms: string[] = [];
+    for (const entry of tokenWeights) {
+      if (seedTokenCache.get(entry.token)?.has(docId)) {
+        matchedTerms.push(entry.token);
+        if (matchedTerms.length === 4) break;
+      }
     }
-    if (score > 0) scored.push({ score, reasons, item });
-  }
-
-  scored.sort((a, b) => b.score - a.score || b.item.post.createdAt - a.item.post.createdAt);
-  return scored.slice(0, limit).map((entry) => ({
-    score: Math.round(entry.score * 100) / 100,
-    reasons: entry.reasons,
-    post: compactPost(entry.item, categoriesById),
-  }));
+    if (matchedTerms.length > 0) {
+      reasons.push(`terms: ${matchedTerms.join(", ")}`);
+    }
+    return {
+      score: Math.round(score * 100) / 100,
+      reasons,
+      post: compactPost(item, categoriesById),
+    };
+  });
 }
 
 export function listDomains(
