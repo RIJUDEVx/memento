@@ -1,10 +1,28 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { browser } from "wxt/browser";
 
+import AgentParamForm from "@/components/AgentParamForm";
+import AgentSetupPanel from "@/components/AgentSetupPanel";
+import AgentToolRail from "@/components/AgentToolRail";
 import BrandMark from "@/components/BrandMark";
+import CopyButton from "@/components/CopyButton";
 import Icon from "@/components/Icon";
 import type { AgentBridgeStatus } from "@/lib/agent-bridge";
+import {
+  buildToolArgs,
+  countResultSummary,
+  emptyFormValues,
+  formatArgsJson,
+  formatDurationMs,
+  type FormValues,
+  formValuesFromArgs,
+  getToolDefinition,
+  getToolFields,
+  TOOL_PRESETS,
+  TOOL_SHORT_LABELS,
+  type ToolPreset,
+} from "@/lib/agent-console";
 import {
   AGENT_TOOLS,
   type AgentToolContext,
@@ -13,6 +31,7 @@ import {
   executeAgentTool,
 } from "@/lib/agent-tools";
 import { archiveAll } from "@/lib/archive-client";
+import { formatBytes } from "@/lib/format";
 import {
   loadCategories,
   loadSettings,
@@ -20,6 +39,7 @@ import {
   onSettingsChanged,
   saveSettings,
 } from "@/lib/storage";
+import type { Category } from "@/lib/types";
 
 import "@/styles/fonts.css";
 import "@/styles/app.css";
@@ -59,10 +79,17 @@ function createConsoleToolContext(): AgentToolContext {
 
 function AgentConsole() {
   const [selectedTool, setSelectedTool] = useState<AgentToolName>("memento_stats");
+  const [inputMode, setInputMode] = useState<"form" | "json">("form");
+  const [formValues, setFormValues] = useState<FormValues>(() => emptyFormValues("memento_stats"));
   const [argsText, setArgsText] = useState("{}");
+  const [jsonError, setJsonError] = useState<string | null>(null);
   const [output, setOutput] = useState<string>("");
   const [outputError, setOutputError] = useState(false);
+  const [lastDurationMs, setLastDurationMs] = useState<number | null>(null);
+  const [lastSummary, setLastSummary] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
+  const [showSetup, setShowSetup] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [webMcpState, setWebMcpState] = useState<"checking" | "registered" | "unsupported">(
     "checking",
   );
@@ -73,117 +100,209 @@ function AgentConsole() {
   } | null>(null);
   const [agentAccess, setAgentAccess] = useState<boolean>(false);
   const [bridgeStatus, setBridgeStatus] = useState<AgentBridgeStatus | null>(null);
+  const autoRanRef = useRef(false);
 
-  const toolContextRef = useCallback((node: HTMLDivElement | null) => {
-    if (!node) return;
-    let alive = true;
-    const ctx = createConsoleToolContext();
-    const abort = new AbortController();
-
-    const refreshSummary = () => {
-      void ctx
-        .getState()
-        .then((state) => {
-          if (!alive) return;
-          setSummary({
-            posts: state.posts.length,
-            categories: state.categories.length,
-            extId: chrome.runtime?.id ?? "",
-          });
-        })
-        .catch(() => {
-          // Keep prior summary.
-        });
-    };
-
-    const refreshBridge = () => {
-      void browser.runtime
-        .sendMessage({ type: "agent:status" })
-        .then((res: unknown) => {
-          if (!alive || typeof res !== "object" || res === null) return;
-          const data = res as Record<string, unknown>;
-          if (data.ok === true) {
-            setBridgeStatus({
-              enabled: data.enabled === true,
-              connected: data.connected === true,
-              lastError: typeof data.lastError === "string" ? data.lastError : null,
-              hostName: typeof data.hostName === "string" ? data.hostName : "com.memento.archive",
-            });
-          }
-        })
-        .catch(() => {
-          // Ignore when worker is restarting.
-        });
-    };
-
-    refreshSummary();
-    refreshBridge();
-    void loadSettings()
-      .then((settings) => {
-        if (alive) setAgentAccess(settings.agentAccess);
-      })
-      .catch(() => {});
-
-    const stopSettings = onSettingsChanged((settings) => {
-      if (!alive) return;
-      setAgentAccess(settings.agentAccess);
-      setTimeout(refreshBridge, 150);
-    });
-
-    const modelContext = getModelContext();
-    if (!modelContext) {
-      setWebMcpState("unsupported");
-    } else {
-      let ok = true;
-      for (const tool of AGENT_TOOLS) {
-        try {
-          void modelContext.registerTool(
-            {
-              name: tool.name,
-              title: tool.title,
-              description: tool.description,
-              inputSchema: tool.inputSchema,
-              annotations: tool.annotations,
-              execute: async (input) => {
-                const res = await executeAgentTool(tool.name, input, ctx);
-                if (!res.ok) throw new Error(res.error);
-                return res.result;
-              },
-            },
-            { signal: abort.signal },
-          );
-        } catch {
-          ok = false;
-        }
-      }
-      setWebMcpState(ok ? "registered" : "unsupported");
-    }
-
-    return () => {
-      alive = false;
-      abort.abort();
-      stopSettings();
-    };
-  }, []);
-
-  const runSelected = async () => {
+  const runTool = useCallback(async (tool: AgentToolName, args: Record<string, unknown>) => {
     setRunning(true);
     setOutputError(false);
+    setJsonError(null);
+    const started = performance.now();
     try {
-      const parsed: unknown = argsText.trim() ? JSON.parse(argsText) : {};
-      const res = await executeAgentTool(selectedTool, parsed, createConsoleToolContext());
+      const res = await executeAgentTool(tool, args, createConsoleToolContext());
+      const durationMs = performance.now() - started;
+      setLastDurationMs(durationMs);
       if (!res.ok) {
         setOutputError(true);
+        setLastSummary(null);
         setOutput(res.error);
       } else {
+        setLastSummary(countResultSummary(tool, res.result));
         setOutput(JSON.stringify(res.result, null, 2));
       }
     } catch (error) {
+      setLastDurationMs(performance.now() - started);
       setOutputError(true);
+      setLastSummary(null);
       setOutput(error instanceof Error ? error.message : "Failed to run tool");
     } finally {
       setRunning(false);
     }
+  }, []);
+
+  const refreshMeta = useCallback(() => {
+    void createConsoleToolContext()
+      .getState()
+      .then((state) => {
+        setCategories(state.categories);
+        setSummary({
+          posts: state.posts.length,
+          categories: state.categories.length,
+          extId: typeof chrome !== "undefined" ? (chrome.runtime?.id ?? "") : "",
+        });
+      })
+      .catch(() => {
+        // Keep prior summary.
+      });
+  }, []);
+
+  const toolContextRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return;
+      let alive = true;
+      const ctx = createConsoleToolContext();
+      const abort = new AbortController();
+
+      const refreshBridge = () => {
+        void browser.runtime
+          .sendMessage({ type: "agent:status" })
+          .then((res: unknown) => {
+            if (!alive || typeof res !== "object" || res === null) return;
+            const data = res as Record<string, unknown>;
+            if (data.ok === true) {
+              setBridgeStatus({
+                enabled: data.enabled === true,
+                connected: data.connected === true,
+                lastError: typeof data.lastError === "string" ? data.lastError : null,
+                hostName: typeof data.hostName === "string" ? data.hostName : "com.memento.archive",
+              });
+            }
+          })
+          .catch(() => {
+            // Ignore when worker is restarting.
+          });
+      };
+
+      void ctx
+        .getState()
+        .then((state) => {
+          if (!alive) return;
+          setCategories(state.categories);
+          setSummary({
+            posts: state.posts.length,
+            categories: state.categories.length,
+            extId: typeof chrome !== "undefined" ? (chrome.runtime?.id ?? "") : "",
+          });
+        })
+        .catch(() => {});
+
+      refreshBridge();
+      void loadSettings()
+        .then((settings) => {
+          if (alive) setAgentAccess(settings.agentAccess);
+        })
+        .catch(() => {});
+
+      const stopSettings = onSettingsChanged((settings) => {
+        if (!alive) return;
+        setAgentAccess(settings.agentAccess);
+        setTimeout(refreshBridge, 150);
+      });
+
+      const modelContext = getModelContext();
+      if (!modelContext) {
+        setWebMcpState("unsupported");
+      } else {
+        let ok = true;
+        for (const tool of AGENT_TOOLS) {
+          try {
+            void modelContext.registerTool(
+              {
+                name: tool.name,
+                title: tool.title,
+                description: tool.description,
+                inputSchema: tool.inputSchema,
+                annotations: tool.annotations,
+                execute: async (input) => {
+                  const res = await executeAgentTool(tool.name, input, ctx);
+                  if (!res.ok) throw new Error(res.error);
+                  return res.result;
+                },
+              },
+              { signal: abort.signal },
+            );
+          } catch {
+            ok = false;
+          }
+        }
+        setWebMcpState(ok ? "registered" : "unsupported");
+      }
+
+      if (!autoRanRef.current) {
+        autoRanRef.current = true;
+        void runTool("memento_stats", {});
+      }
+
+      return () => {
+        alive = false;
+        abort.abort();
+        stopSettings();
+      };
+    },
+    [runTool],
+  );
+
+  const currentTool = useMemo(() => getToolDefinition(selectedTool), [selectedTool]);
+  const currentFields = useMemo(() => getToolFields(selectedTool), [selectedTool]);
+
+  const selectTool = (tool: AgentToolName) => {
+    setSelectedTool(tool);
+    setFormValues(emptyFormValues(tool));
+    setArgsText("{}");
+    setJsonError(null);
+  };
+
+  const handleFieldChange = (key: string, value: string | boolean) => {
+    setFormValues((prev) => {
+      const next = { ...prev, [key]: value };
+      setArgsText(formatArgsJson(buildToolArgs(selectedTool, next)));
+      setJsonError(null);
+      return next;
+    });
+  };
+
+  const switchMode = (next: "form" | "json") => {
+    if (next === inputMode) return;
+    if (next === "json") {
+      setArgsText(formatArgsJson(buildToolArgs(selectedTool, formValues)));
+      setJsonError(null);
+      setInputMode("json");
+      return;
+    }
+    try {
+      const parsed: unknown = argsText.trim() ? JSON.parse(argsText) : {};
+      setFormValues(formValuesFromArgs(selectedTool, parsed));
+      setJsonError(null);
+      setInputMode("form");
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : "Invalid JSON");
+    }
+  };
+
+  const runCurrent = () => {
+    if (inputMode === "form") {
+      const built = buildToolArgs(selectedTool, formValues);
+      setArgsText(formatArgsJson(built));
+      void runTool(selectedTool, built);
+      return;
+    }
+    try {
+      const parsed: unknown = argsText.trim() ? JSON.parse(argsText) : {};
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        setJsonError("Arguments must be a JSON object.");
+        return;
+      }
+      void runTool(selectedTool, parsed as Record<string, unknown>);
+    } catch (error) {
+      setJsonError(error instanceof Error ? error.message : "Invalid JSON");
+    }
+  };
+
+  const applyPreset = (preset: ToolPreset) => {
+    setSelectedTool(preset.tool);
+    setFormValues(formValuesFromArgs(preset.tool, preset.args));
+    setArgsText(formatArgsJson(preset.args));
+    setJsonError(null);
+    void runTool(preset.tool, preset.args);
   };
 
   const exportSnapshot = async () => {
@@ -215,7 +334,7 @@ function AgentConsole() {
     }
   };
 
-  const currentTool = AGENT_TOOLS.find((tool) => tool.name === selectedTool) ?? AGENT_TOOLS[0];
+  const outputBytes = output ? new TextEncoder().encode(output).byteLength : 0;
 
   return (
     <div ref={toolContextRef} className="memento-root agent-console">
@@ -224,17 +343,41 @@ function AgentConsole() {
           <div className="brand">
             <BrandMark size={30} />
             <div>
-              <h1>Memento Agent Console</h1>
+              <h1>Agent Console</h1>
               <p>
                 {summary
-                  ? `${summary.posts} posts · ${summary.categories} categories · read-only · extension-origin only`
+                  ? `${summary.posts} posts · ${summary.categories} categories · read-only local archive`
                   : "Loading local archive…"}
               </p>
             </div>
           </div>
           <div className="agent-console-actions">
+            <button
+              type="button"
+              className={`btn agent-status-pill ${bridgeStatus?.connected ? "is-connected" : ""}`}
+              onClick={() => setShowSetup((open) => !open)}
+              aria-expanded={showSetup}
+            >
+              <span
+                className={`agent-status-dot ${bridgeStatus?.connected ? "is-on" : ""}`}
+                aria-hidden="true"
+              />
+              {bridgeStatus?.connected
+                ? "MCP connected"
+                : agentAccess
+                  ? "Waiting for host"
+                  : "Connect agent"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              title="Refresh archive counts"
+              onClick={refreshMeta}
+            >
+              <Icon name="refresh" size={14} />
+            </button>
             <button type="button" className="btn" onClick={() => void exportSnapshot()}>
-              <Icon name="download" size={14} /> Export snapshot
+              <Icon name="download" size={14} /> Snapshot
             </button>
             <button
               type="button"
@@ -248,97 +391,135 @@ function AgentConsole() {
           </div>
         </header>
 
-        <section className="agent-console-cards">
-          <div className="agent-info-card">
-            <strong>WebMCP (in-browser agents)</strong>
-            <span className={`agent-status ${webMcpState === "registered" ? "is-connected" : ""}`}>
-              {webMcpState === "registered"
-                ? `${AGENT_TOOLS.length} tools registered on modelContext`
-                : webMcpState === "checking"
-                  ? "Checking browser support…"
-                  : "Browser does not expose document.modelContext; use the console or MCP server below."}
-            </span>
-          </div>
+        {showSetup ? (
+          <AgentSetupPanel
+            extId={summary?.extId ?? "<extension-id>"}
+            webMcpState={webMcpState}
+            agentAccess={agentAccess}
+            bridgeStatus={bridgeStatus}
+            onToggleBridge={(next) => void toggleBridge(next)}
+          />
+        ) : null}
 
-          <label className="agent-toggle-card">
-            <div>
-              <strong>Native MCP bridge (CLI/desktop agents)</strong>
-              <span className={`agent-status ${bridgeStatus?.connected ? "is-connected" : ""}`}>
-                {bridgeStatus?.connected
-                  ? "Connected"
-                  : agentAccess
-                    ? (bridgeStatus?.lastError ?? "Waiting for native host")
-                    : "Off"}
-              </span>
-            </div>
-            <input
-              type="checkbox"
-              checked={agentAccess}
-              onChange={(event) => void toggleBridge(event.target.checked)}
-              aria-label="Enable native MCP bridge"
-            />
-          </label>
-        </section>
+        <div className="agent-presets" role="group" aria-label="Quick presets">
+          <span className="agent-presets-label">Quick run</span>
+          {TOOL_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              className="agent-preset-chip"
+              title={preset.description}
+              onClick={() => applyPreset(preset)}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
 
-        <section className="agent-runner">
-          <div className="agent-runner-controls">
-            <label className="field">
-              <span className="field-label">Tool</span>
-              <select
-                className="text-input"
-                aria-label="Select agent tool"
-                value={selectedTool}
-                onChange={(event) => {
-                  setSelectedTool(event.target.value as AgentToolName);
-                  setArgsText("{}");
+        <div className="agent-workbench">
+          <AgentToolRail selectedTool={selectedTool} onSelect={selectTool} />
+
+          <main className="agent-main">
+            <section className="agent-panel">
+              <div className="agent-panel-head">
+                <div>
+                  <div className="agent-panel-title-row">
+                    <h2>{TOOL_SHORT_LABELS[selectedTool]}</h2>
+                    <code className="agent-panel-code">{currentTool.name}</code>
+                  </div>
+                  <p className="field-hint">{currentTool.description}</p>
+                </div>
+                <div className="agent-segmented" role="tablist" aria-label="Input mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inputMode === "form"}
+                    className={`agent-seg-btn ${inputMode === "form" ? "is-active" : ""}`}
+                    onClick={() => switchMode("form")}
+                  >
+                    Form
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inputMode === "json"}
+                    className={`agent-seg-btn ${inputMode === "json" ? "is-active" : ""}`}
+                    onClick={() => switchMode("json")}
+                  >
+                    JSON
+                  </button>
+                </div>
+              </div>
+
+              <AgentParamForm
+                fields={currentFields}
+                values={formValues}
+                categories={categories}
+                mode={inputMode}
+                argsText={argsText}
+                jsonError={jsonError}
+                onChangeField={handleFieldChange}
+                onChangeArgsText={(next) => {
+                  setArgsText(next);
+                  setJsonError(null);
                 }}
-              >
-                {AGENT_TOOLS.map((tool) => (
-                  <option key={tool.name} value={tool.name}>
-                    {tool.name} — {tool.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="field-hint">{currentTool.description}</p>
-            <label className="field">
-              <span className="field-label">Arguments (JSON)</span>
-              <textarea
-                className="agent-textarea"
-                rows={4}
-                spellCheck={false}
-                value={argsText}
-                onChange={(event) => setArgsText(event.target.value)}
+                onSubmit={runCurrent}
               />
-            </label>
-            <div className="agent-runner-buttons">
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={running}
-                onClick={() => void runSelected()}
-              >
-                {running ? "Running…" : "Run tool"}
-              </button>
-              {output ? (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => void navigator.clipboard?.writeText(output)}
-                >
-                  <Icon name="copy" size={14} /> Copy result
-                </button>
-              ) : null}
-            </div>
-          </div>
 
-          <div className="agent-runner-output">
-            <span className="field-label">Output</span>
-            <pre className={`agent-output ${outputError ? "is-error" : ""}`}>
-              {output || "Run a tool to inspect JSON output from your local archive."}
-            </pre>
-          </div>
-        </section>
+              <div className="agent-runner-bar">
+                <div className="agent-runner-buttons">
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={running}
+                    onClick={runCurrent}
+                  >
+                    <Icon name={running ? "loading" : "play"} size={14} />
+                    {running ? "Running…" : "Run tool"}
+                  </button>
+                  {currentFields.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        setFormValues(emptyFormValues(selectedTool));
+                        setArgsText("{}");
+                        setJsonError(null);
+                      }}
+                    >
+                      Reset
+                    </button>
+                  ) : null}
+                </div>
+                <span className="agent-shortcut-tip">
+                  <kbd>⌘</kbd>
+                  <kbd>↵</kbd> run
+                </span>
+              </div>
+            </section>
+
+            <section className="agent-panel agent-output-panel">
+              <div className="agent-output-head">
+                <div className="agent-output-meta">
+                  <strong>Result</strong>
+                  {lastSummary ? <span className="agent-meta-pill">{lastSummary}</span> : null}
+                  {lastDurationMs !== null ? (
+                    <span className="agent-meta-text">{formatDurationMs(lastDurationMs)}</span>
+                  ) : null}
+                  {output ? (
+                    <span className="agent-meta-text">{formatBytes(outputBytes)}</span>
+                  ) : null}
+                </div>
+                {output ? (
+                  <CopyButton value={output} label="Copy JSON" className="btn btn-sm" />
+                ) : null}
+              </div>
+              <pre className={`agent-output ${outputError ? "is-error" : ""}`}>
+                {output || "Run a tool or pick a quick preset above."}
+              </pre>
+            </section>
+          </main>
+        </div>
       </div>
     </div>
   );
