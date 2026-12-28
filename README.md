@@ -68,8 +68,10 @@ uses the X session already in your browser, and keeps everything in local browse
     (`~/.memento/agent.sock`, mode `0600`) with zero network ports, or read offline from an
     exported JSON snapshot (`~/.memento/snapshot.json` or `--snapshot <path>`).
   - Extension-origin `agent.html` also registers the same read-only tools on WebMCP
-    (`document.modelContext`) when supported by the browser, and includes an interactive tool
-    runner.
+    (`document.modelContext`) when supported by the browser, and includes an interactive Agent
+    Console with a grouped tool rail, visual form/JSON parameter builder, one-click presets,
+    structured result views (with drill-downs, Markdown/JSON toggle, copy and save), inline
+    MCP setup snippets, and session run history.
   - Export or copy the current filtered view as Markdown or JSON straight from the **Agent**
     menu in the toolbar.
 - **Survives removal.** After a complete Bookmarks sync, any archived post that no
