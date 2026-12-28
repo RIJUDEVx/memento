@@ -1,9 +1,14 @@
 import { useCallback, useState } from "react";
 import { browser } from "wxt/browser";
 
-import { useController } from "@/components/AppContext";
+import CopyButton from "@/components/CopyButton";
 import Icon from "@/components/Icon";
 import type { AgentBridgeStatus } from "@/lib/agent-bridge";
+import {
+  buildMcpInstallCommand,
+  buildMcpServerConfig,
+  buildOfflineCliCommand,
+} from "@/lib/agent-console";
 import { AGENT_TOOLS } from "@/lib/agent-tools";
 import { loadSettings, onSettingsChanged, saveSettings } from "@/lib/storage";
 import {
@@ -39,27 +44,15 @@ function hasExtensionRuntime(): boolean {
 }
 
 export default function AgentDialog({ open, onOpenChange, onExportSnapshot }: AgentDialogProps) {
-  const controller = useController();
   const [agentAccess, setAgentAccess] = useState<boolean | null>(null);
   const [status, setStatus] = useState<AgentBridgeStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const isExtension = hasExtensionRuntime();
   const extId = getExtensionId();
 
-  const installCommand = `bun run mcp:install -- --ext-id ${extId}`;
-  const mcpConfig = JSON.stringify(
-    {
-      mcpServers: {
-        memento: {
-          command: "bun",
-          args: ["mcp/memento-mcp.ts"],
-          cwd: "/path/to/memento",
-        },
-      },
-    },
-    null,
-    2,
-  );
+  const installCommand = buildMcpInstallCommand(extId);
+  const mcpConfig = buildMcpServerConfig();
+  const offlineCommand = buildOfflineCliCommand();
 
   const loadStateRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -178,13 +171,7 @@ export default function AgentDialog({ open, onOpenChange, onExportSnapshot }: Ag
             <div className="agent-section">
               <div className="agent-section-head">
                 <span className="field-label">1. Install native host (live read-only)</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => void controller.copyLink(installCommand)}
-                >
-                  <Icon name="copy" size={13} /> Copy
-                </button>
+                <CopyButton value={installCommand} />
               </div>
               <pre className="agent-code">{installCommand}</pre>
             </div>
@@ -192,18 +179,12 @@ export default function AgentDialog({ open, onOpenChange, onExportSnapshot }: Ag
             <div className="agent-section">
               <div className="agent-section-head">
                 <span className="field-label">2. Add MCP server to your agent</span>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-ghost"
-                  onClick={() => void controller.copyLink(mcpConfig)}
-                >
-                  <Icon name="copy" size={13} /> Copy
-                </button>
+                <CopyButton value={mcpConfig} />
               </div>
               <pre className="agent-code">{mcpConfig}</pre>
               <span className="field-hint">
                 Or use offline read-only mode anytime by exporting a snapshot and running{" "}
-                <code>bun mcp/memento-mcp.ts --snapshot ~/Downloads/memento-archive.json</code>.
+                <code>{offlineCommand}</code>.
               </span>
             </div>
 
